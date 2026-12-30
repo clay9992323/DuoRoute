@@ -2,6 +2,7 @@
 -- The appended accessor runs only here. No saved variables or game client needed.
 local D = {}
 assert(loadfile("DuoRoute/Data.lua"))("DuoRoute", D)
+assert(loadfile("DuoRoute/Details.lua"))("DuoRoute", D)
 local f = assert(io.open("DuoRoute/DuoRoute.lua", "r"))
 local source = f:read("*a")
 f:close()

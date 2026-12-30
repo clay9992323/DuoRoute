@@ -2,12 +2,12 @@
 -- It reads which quests you have finished, are carrying or need, shows the next stop
 -- that one of you still needs, and points an arrow at the right person.
 -- In a party, the two of you share progress through hidden addon messages.
--- Messages hold class, level and quest progress. The guide never accepts or hands in quests.
+-- Optional U3 details add quest log space, objective counts and mallet availability.
+-- The guide never accepts or hands in quests.
 
 local ADDON, D = ...
 local ITEMS, STOPS = D.ITEMS, D.STOPS
 local PREFIX, VERSION = "DUOROUTE", "3" -- separate progress slot for the ravagers
-local MALLET = 9240 -- Mallet of Zul'Farrak
 local ARRIVE = 12 -- yards
 local NAME = { h = "Hunter", p = "Paladin" }
 
@@ -43,16 +43,15 @@ end
 
 local function ReadMine()
   local s = { lv = UnitLevel("player") or 1, m = false }
-  local count = C_Item and C_Item.GetItemCount or GetItemCount
-  if count then
-    local ok, n = pcall(count, MALLET, true)
-    s.m = ok and type(n) == "number" and n > 0
-  end
+  local active = {}
   for i, it in ipairs(ITEMS) do
     local code = 0
     for _, id in ipairs(it[2]) do
       if IsDone(id) then code = 3 break end
-      if IsCarried(id) then code = math.max(code, IsReady(id) and 2 or 1) end
+      if IsCarried(id) then
+        code = math.max(code, IsReady(id) and 2 or 1)
+        active[i] = id
+      end
     end
     if code == 0 then
       for _, id in ipairs(it[3]) do
@@ -60,7 +59,10 @@ local function ReadMine()
       end
     end
     s[i] = code
+    if code ~= 1 then active[i] = nil end
   end
+  s.info = D.Details.Read(active)
+  s.m = s.info.mallet == "B" or s.info.mallet == "K"
   return s
 end
 
@@ -96,6 +98,19 @@ end
 
 local function Travel(n)
   return Leveling() and D.LEVELING.travel[n] or STOPS[n][4]
+end
+
+-- The checklist keeps completed quests, but should omit a prerequisite
+-- when every quest it unlocks belongs only to the full route.
+local function Tracked(i)
+  if not Leveling() then return true end
+  local it = ITEMS[i]
+  if it[6] == 0 then return D.LEVELING.keep[i] end
+  if #it[4] == 0 then return true end
+  for _, u in ipairs(it[4]) do
+    if Tracked(u) then return true end
+  end
+  return false
 end
 
 -- A setup quest only counts while something it unlocks is needed and not picked up yet.
@@ -197,7 +212,7 @@ end
 -- Party sync
 ---------------------------------------------------------------------------
 
-local lastSent, sendWaiting
+local lastSent, lastDetails, sendWaiting, forcePending, peer
 
 local function Send(msg)
   if not (IsInGroup and IsInGroup() and C_ChatInfo and C_ChatInfo.SendAddonMessage) then return false end
@@ -212,13 +227,23 @@ local function Send(msg)
 end
 
 local function SendProgress(force)
-  if not me or sendWaiting then return end
+  if not me then return end
+  if force then forcePending = true end
+  if sendWaiting then return end
   sendWaiting = true
   C_Timer.After(2, function()
-    sendWaiting = false
+    local force = forcePending
+    sendWaiting, forcePending = false, false
     local s = state[me]
     local msg = table.concat({ "S" .. VERSION, me, s.lv, s.m and 1 or 0, Pack(s) }, ";")
-    if (force or msg ~= lastSent) and Send(msg) then lastSent = msg end
+    if force or msg ~= lastSent then
+      if not Send(msg) then return end
+      lastSent, lastDetails = msg, nil
+    end
+    if peer and db.view ~= "me" and not (IsInRaid and IsInRaid()) then
+      local info = D.Details.Pack(me, s.info)
+      if info ~= lastDetails and Send(info) then lastDetails = info end
+    end
     if force and db.view ~= "me" and db.modeAt then Send("M;" .. me .. ";" .. (Leveling() and 1 or 0) .. ";" .. db.modeAt) end
   end)
 end
@@ -237,15 +262,27 @@ local function Receive(msg, sender)
   if issecretvalue and (issecretvalue(msg) or issecretvalue(sender)) then return end
   if type(msg) ~= "string" or not me then return end
   if msg == "?" then SendProgress(true) return end
+  if peer and sender ~= peer then return end
+  if msg:sub(1, 3) == "U3;" then
+    if peer and state[other] and db.view ~= "me" then
+      local info = D.Details.Parse(msg, other)
+      if info then
+        state[other].info = info
+        Refresh()
+      end
+    end
+    return
+  end
   local v, w, lv, m, codes = msg:match("^S(%d+);([hp]);(%d+);([01]);([0-3]+)$")
   if v then
     if w ~= other then return end -- our own message, or another hunter
     local s = v == VERSION and Unpack(lv, codes, m == "1")
     if not s then
       db.mismatch = true
-      state[other], db.partner = nil, nil
+      state[other], db.partner, peer, lastDetails = nil, nil, nil, nil
     else
       db.mismatch = nil
+      peer = sender
       state[other] = s
       db.partner = { lv = s.lv, m = s.m, codes = codes, at = time() }
     end
@@ -504,6 +541,10 @@ local function UpdateArrow()
   local mapOk, mapErr = pcall(DrawMinimap, north, west, here)
   if not mapOk then db.mapInfo = "minimap: " .. tostring(mapErr) end
   local way, key = PickWay(here)
+  if win and win.currentStop == db.stop and win.wayKey ~= key and not win.selected then
+    win.wayKey = key
+    Refresh()
+  end
   if not way then return ArrowSays(stop[2], "Nobody left to see here", "no waypoint") end
   if not north then return ArrowSays(way[4], "Can't read your position here", "no position") end
   local wayNorth, wayWest, map = WayWorld(way)
@@ -531,11 +572,9 @@ end
 -- Window
 ---------------------------------------------------------------------------
 
-local WIDTH, PAD = 292, 16
 local ART = "Interface\\AddOns\\" .. ADDON .. "\\Art\\"
 local FONT, THIN = "Fonts\\FRIZQT__.TTF", "Fonts\\ARIALN.TTF"
 local INK, MUTE, GOLD = { 0.95, 0.97, 0.94 }, { 0.58, 0.67, 0.63 }, { 0.93, 0.80, 0.42 }
-local RGB = { h = { 0.67, 0.83, 0.45 }, p = { 0.96, 0.55, 0.73 } }
 
 local function Text(parent, font, size, color, flags)
   local t = parent:CreateFontString(nil, "OVERLAY")
@@ -624,52 +663,6 @@ local function Movable(f, key)
   Place(f, key)
 end
 
-local function Icon(name, size, title, body, click)
-  local b = CreateFrame("Button", nil, win)
-  b:SetSize(22, 22)
-  b.icon = Art(b, name, "ARTWORK", INK)
-  b.icon:SetSize(size, size)
-  b.icon:SetPoint("CENTER")
-  b.icon:SetAlpha(0.6)
-  b:SetScript("OnClick", click)
-  Tip(b, title, body)
-  return b
-end
-
-local function Row(n)
-  local r = win.rows[n]
-  if r then return r end
-  r = CreateFrame("Button", nil, win)
-  r.glow = r:CreateTexture(nil, "BACKGROUND")
-  r.glow:SetPoint("TOPLEFT", -6, 3)
-  r.glow:SetPoint("BOTTOMRIGHT", 6, -3)
-  r.glow:SetColorTexture(1, 1, 1, 0.05)
-  r.glow:Hide()
-  r.mark = r:CreateTexture(nil, "ARTWORK")
-  r.mark:SetPoint("TOPLEFT", -PAD, 1)
-  r.mark:SetPoint("BOTTOMLEFT", -PAD, -1)
-  r.mark:SetWidth(2)
-  r.mark:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
-  r.dots = {}
-  for i, w in ipairs({ "h", "p" }) do
-    r.dots[w] = Art(r, "Dot", "ARTWORK", RGB[w])
-    r.dots[w]:SetSize(7, 7)
-    r.dots[w]:SetPoint("TOPLEFT", (i - 1) * 10, -4)
-  end
-  r.text = Text(r, FONT, 12, INK)
-  r.sub = Text(r, THIN, 12, MUTE)
-  Drag(r, win, "winPos")
-  r:SetScript("OnClick", function(self)
-    if self.way then
-      picked = picked ~= self.way and self.way or nil
-      Refresh()
-    end
-  end)
-  Tip(r, function(self) return self.tip end, function(self) return self.way and "Click to point the arrow here." end)
-  win.rows[n] = r
-  return r
-end
-
 local TITLES = { o = "Hand in", i = "Pick up", w = "Do here", n = "Also here", m = "Get" }
 
 -- Each line is a table: head (section title), or text with sub, who, way and tip.
@@ -692,7 +685,8 @@ local function Lines()
         end
         if #who > 0 then
           if first then out[#out + 1] = { head = TITLES[kind] } first = false end
-          local line = { text = it[1], who = who, tip = table.concat(who, " and ") }
+          local line = { text = it[1], who = who, tip = table.concat(who, " and "),
+            id = act[2], kind = kind, verb = TITLES[kind] }
           if kind == "m" then
             line.text, line.sub = "Mallet of Zul'Farrak", "For Gahz'rilla. One covers both of you"
           elseif kind == "w" or kind == "n" then
@@ -727,6 +721,7 @@ local function Lines()
         if #who > 0 then
           if first then out[#out + 1] = { head = "Missing pickup" } first = false end
           out[#out + 1] = { text = ITEMS[i][1], who = who, tip = table.concat(who, " and "),
+            id = i, kind = "missing", verb = "Missing pickup",
             sub = "Stop " .. n .. " - " .. STOPS[n][2] }
         end
       end
@@ -736,16 +731,19 @@ local function Lines()
   for k, way in ipairs(stop[7]) do
     if #way[5] == 0 then
       if first then out[#out + 1] = { head = "Places" } first = false end
-      out[#out + 1] = { text = way[4], way = k, on = k == key, tip = way[4] }
+      out[#out + 1] = { text = way[4], way = k, on = k == key, tip = way[4], kind = "place", verb = "Travel" }
     end
   end
-  return out
+  return out, key
 end
 
 local function SyncNote()
-  if db.mismatch then return "Different version", "Your partner needs the same version of Duo Route." end
-  if db.partner then return NAME[other] .. " synced", "Last update " .. date("%b %d, %H:%M", db.partner.at) .. "." end
-  return NAME[other] .. " not synced", "Join a party together. Until then the guide shows only your own quests."
+  if db.view == "me" then return "Solo", "Only your own tasks are shown." end
+  if db.mismatch then return "Mismatch", "Your partner needs a compatible version." end
+  if peer and state[other] then
+    return "Synced", NAME[other] .. " synced at " .. date("%H:%M", db.partner.at) .. "."
+  end
+  return "Waiting", "Group up with your partner. Click here to request a fresh update."
 end
 
 local function Draw()
@@ -753,62 +751,16 @@ local function Draw()
   upNext = NextStop(db.stop)
   win:SetShown(not db.hide)
   if db.hide then return end
-  local stop = STOPS[db.stop]
-  local finished = not NextStop(db.stop) and not db.hold
   local route, left = Route(), 0
   for _, i in ipairs(route) do if StopStatus(i) then left = left + 1 end end
-  win.over:SetText("Stop " .. db.stop)
-  win.mode.label:SetText(Leveling() and "Leveling" or "Full route")
-  local m = Leveling() and GOLD or MUTE
-  win.mode.label:SetTextColor(m[1], m[2], m[3])
-  win.title:SetText(finished and "All done" or stop[2])
-  win.travel:SetText(finished and (Leveling() and "That's all the good XP. Switch to the full route for the rest." or "Neither of you needs anything else on this route.") or Travel(db.stop) .. (stop[3] == 1 and ". Dungeon run" or ""))
-  win.view.label:SetText(db.view == "me" and "Just me" or "Both of us")
-  win.count:SetText(left .. " stops left")
-  win.fill:SetWidth(math.max(1, (WIDTH - PAD * 2) * (1 - left / #route)))
-  local live = db.partner and not db.mismatch
-  local c = live and RGB[other] or MUTE
-  win.sync.dot:SetVertexColor(c[1], c[2], c[3], 1)
-
-  local y = 36 + math.ceil(win.title:GetStringHeight() or 20) + 5 + math.ceil(win.travel:GetStringHeight() or 12) + 4
-  local lines = (db.fold or finished) and {} or Lines()
-  for n, l in ipairs(lines) do
-    local r = Row(n)
-    r.way, r.tip = l.way, l.tip
-    local indent = l.who and 25 or 0
-    r.text:ClearAllPoints()
-    r.text:SetPoint("TOPLEFT", indent, 0)
-    r.text:SetWidth(WIDTH - PAD * 2 - indent)
-    r.sub:ClearAllPoints()
-    r.sub:SetPoint("TOPLEFT", r.text, "BOTTOMLEFT", 0, -2)
-    r.sub:SetWidth(WIDTH - PAD * 2 - indent)
-    local color = l.head and GOLD or INK
-    r.text:SetFont(l.head and THIN or FONT, 12, "")
-    r.text:SetTextColor(color[1], color[2], color[3])
-    r.text:SetText(l.head or l.text)
-    r.sub:SetText(l.sub or "")
-    r.sub:SetShown(l.sub ~= nil)
-    r.mark:SetShown(l.on == true)
-    for w, dot in pairs(r.dots) do dot:SetShown(l.who ~= nil and l.who[w] == true) end
-    local h = math.ceil(r.text:GetStringHeight() or 12)
-    if l.sub then h = h + 2 + math.ceil(r.sub:GetStringHeight() or 12) end
-    y = y + (l.head and 10 or 0)
-    r:SetSize(WIDTH - PAD * 2, h)
-    r:ClearAllPoints()
-    r:SetPoint("TOPLEFT", win, "TOPLEFT", PAD, -y)
-    r:Show()
-    y = y + h + (l.head and 5 or 8)
-  end
-  for n = #lines + 1, #win.rows do win.rows[n]:Hide() end
-  local note = not db.fold and not finished and stop[5] or ""
-  win.tip:SetText(note)
-  win.tip:SetShown(note ~= "")
-  if note ~= "" then
-    win.tip:ClearAllPoints()
-    win.tip:SetPoint("TOPLEFT", PAD, -(y + 6))
-    y = y + 6 + math.ceil(win.tip:GetStringHeight() or 12) + 4
-  end
-  win:SetHeight(y + 46)
+  local finished = not upNext and not db.hold
+  local lines, key = Lines()
+  win:Render({
+    n = db.stop, route = route, left = left, finished = finished, lines = lines,
+    key = key, travel = Travel(db.stop), level = Leveling(), folded = db.fold,
+    me = me, both = db.view ~= "me", state = state, sync = SyncNote(),
+    tracking = Tracked,
+  })
 end
 
 local drawWaiting
@@ -1094,88 +1046,34 @@ local function BuildMaps()
 end
 
 local function Build()
-  win = CreateFrame("Frame", "DuoRouteWindow", UIParent)
-  win:SetSize(WIDTH, 160)
-  win.rows = {}
-  Panel(win)
+  win = D.NewGuide({
+    text = Text, art = Art, rounded = Rounded, tip = Tip, drag = Drag,
+    syncNote = SyncNote, step = Step, redraw = Draw,
+    close = function()
+      db.hide = true
+      Draw()
+      print("Duo Route is hidden. Type /duoroute to bring it back.")
+    end,
+    fold = function() db.fold = not db.fold or nil Draw() end,
+    mode = function() SetMode(not Leveling(), time()) end,
+    view = function()
+      db.view = db.view ~= "me" and "me" or "both"
+      if db.view == "both" then Send("?") SendProgress(true) end
+      Refresh()
+    end,
+    sync = function() Send("?") SendProgress(true) end,
+    pick = function(k) picked = k Draw() end,
+    unpin = function() picked = nil Refresh() end,
+    jump = function(n)
+      local _, now = StopStatus(n)
+      GoTo(n, not now)
+    end,
+    resume = function()
+      local _, now = StopStatus(db.stop)
+      GoTo(now and db.stop or NextStop(db.stop) or db.stop)
+    end,
+  })
   Movable(win, "winPos")
-
-  win.over = Text(win, THIN, 12, MUTE)
-  win.over:SetPoint("TOPLEFT", PAD, -14)
-  win.title = Text(win, FONT, 18, INK)
-  win.title:SetPoint("TOPLEFT", PAD, -34)
-  win.title:SetWidth(WIDTH - PAD * 2)
-  win.travel = Text(win, THIN, 13, MUTE)
-  win.travel:SetPoint("TOPLEFT", win.title, "BOTTOMLEFT", 0, -5)
-  win.travel:SetWidth(WIDTH - PAD * 2)
-  win.tip = Text(win, THIN, 12, MUTE)
-  win.tip:SetWidth(WIDTH - PAD * 2)
-
-  Icon("Close", 12, "Hide", "Type /duoroute to bring it back.", function()
-    db.hide = true
-    Draw()
-    print("Duo Route is hidden. Type /duoroute to bring it back.")
-  end):SetPoint("TOPRIGHT", -9, -9)
-  Icon("Fold", 12, "Fold", "Show only the stop and the arrow.", function()
-    db.fold = not db.fold or nil
-    Draw()
-  end):SetPoint("TOPRIGHT", -31, -9)
-
-  win.mode = CreateFrame("Button", nil, win)
-  win.mode:SetSize(64, 22)
-  win.mode:SetPoint("TOPRIGHT", -60, -9)
-  win.mode.label = Text(win.mode, THIN, 12, MUTE)
-  win.mode.label:SetPoint("RIGHT")
-  win.mode:SetScript("OnClick", function() SetMode(not Leveling(), time()) end)
-  Tip(win.mode, function() return Leveling() and "Leveling" or "Full route" end, function()
-    return Leveling() and "Only the stops with good XP for the paladin. Click for the full route."
-      or "Every stop with quests left. Click for Leveling, which keeps only the stops with good XP for the paladin."
-  end)
-
-  local track = win:CreateTexture(nil, "ARTWORK")
-  track:SetPoint("BOTTOMLEFT", PAD, 38)
-  track:SetSize(WIDTH - PAD * 2, 2)
-  track:SetColorTexture(1, 1, 1, 0.08)
-  win.fill = win:CreateTexture(nil, "OVERLAY")
-  win.fill:SetPoint("BOTTOMLEFT", PAD, 38)
-  win.fill:SetSize(1, 2)
-  win.fill:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.9)
-
-  local back = Icon("Next", 14, "Back", "Previous stop with quests on it.", function() Step(-1) end)
-  back.icon:SetTexCoord(1, 0, 0, 1)
-  back:SetPoint("BOTTOMLEFT", 9, 8)
-  Icon("Next", 14, "Next", "Skip to the next stop with quests on it.", function() Step(1) end):SetPoint("BOTTOMLEFT", 33, 8)
-
-  local count = CreateFrame("Button", nil, win)
-  count:SetSize(84, 22)
-  count:SetPoint("BOTTOMLEFT", 62, 8)
-  win.count = Text(count, THIN, 12, MUTE)
-  win.count:SetPoint("LEFT")
-  count:SetScript("OnClick", function()
-    local _, now = StopStatus(db.stop)
-    GoTo(now and db.stop or NextStop(db.stop) or db.stop)
-  end)
-  Tip(count, "Go to up next", "Jump back to the stop you should do now.")
-
-  win.sync = CreateFrame("Frame", nil, win)
-  win.sync:SetSize(20, 22)
-  win.sync:SetPoint("BOTTOMRIGHT", -9, 8)
-  win.sync:EnableMouse(true)
-  win.sync.dot = Art(win.sync, "Dot", "ARTWORK", MUTE)
-  win.sync.dot:SetSize(8, 8)
-  win.sync.dot:SetPoint("CENTER")
-  Tip(win.sync, function() return (SyncNote()) end, function() return (select(2, SyncNote())) end)
-
-  win.view = CreateFrame("Button", nil, win)
-  win.view:SetSize(70, 22)
-  win.view:SetPoint("BOTTOMRIGHT", -32, 8)
-  win.view.label = Text(win.view, THIN, 12, INK)
-  win.view.label:SetPoint("RIGHT")
-  win.view:SetScript("OnClick", function()
-    db.view = db.view ~= "me" and "me" or "both"
-    Refresh()
-  end)
-  Tip(win.view, "Whose route", "Switch between the shared route and only yours.")
 
   arrow = CreateFrame("Frame", "DuoRouteArrow", UIParent)
   arrow:SetSize(60, 60)
@@ -1309,9 +1207,8 @@ local function Start()
   me = class == "HUNTER" and "h" or class == "PALADIN" and "p" or nil
   if not me then return end
   other = me == "h" and "p" or "h"
-  local p = db.partner
-  state[other] = p and Unpack(p.lv, p.codes, p.m) or nil
-  if not state[other] then db.partner = nil end
+  -- A previous login's snapshot is not a live party member.
+  state[other], db.mismatch, peer = nil, nil, nil
   state[me] = ReadMine()
   if not STOPS[db.stop or 0] then db.stop = 1 end
   if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
@@ -1323,7 +1220,7 @@ local function Start()
 end
 
 local world = 0
-events:SetScript("OnEvent", function(_, event, a, b, _, d)
+events:SetScript("OnEvent", function(_, event, a, b, channel, sender)
   if event == "ADDON_LOADED" then
     if a ~= ADDON then return end
     DuoRouteDB = type(DuoRouteDB) == "table" and DuoRouteDB or {}
@@ -1348,9 +1245,15 @@ events:SetScript("OnEvent", function(_, event, a, b, _, d)
       Send("?")
     end)
   elseif event == "CHAT_MSG_ADDON" then
-    if a == PREFIX then Receive(b, d) end
+    if a == PREFIX and IsInGroup() and (channel == "PARTY" or channel == "INSTANCE_CHAT" or channel == "RAID") then
+      Receive(b, sender)
+    end
   elseif event == "GROUP_ROSTER_UPDATE" then
-    lastSent = nil
+    if not IsInGroup() or (peer and UnitInParty and not UnitInParty(peer)) then
+      peer, state[other], db.mismatch = nil, nil, nil
+    end
+    lastSent, lastDetails = nil, nil
+    Refresh()
     SendProgress(true)
   else
     if event == "QUEST_TURNED_IN" and a then turnedIn[a] = true end
