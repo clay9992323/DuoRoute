@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: Duo Route
+## Notes: Step-by-step dungeon quest guide for an Alliance hunter and paladin. Type /duoroute.
+## Version: 2.3
+## SavedVariablesPerCharacter: DuoRouteDB
+
+Data.lua
+DuoRoute.lua
