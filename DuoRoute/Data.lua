@@ -114,8 +114,8 @@ D.ITEMS = {
   {"Mortality Wanes",{1142},{},{},0,0,25,"Any quilboar can drop the pendant. Return it to Treshala, Darnassus","Razorfen Kraul",0},
   {"Willix the Importer",{1144},{},{},0,0,22,"Escort Willix out","Razorfen Kraul",0},
   {"Blueleaf Tubers",{1221},{},{},0,0,20,"6 Blueleaf Tubers, using a Snufflenose Gopher","Razorfen Kraul",0},
-  {"Brother Anton",{6141,261},{},{113},0,1,0,"","",0},
-  {"Down the Scarlet Path",{1052},{},{13},0,1,34,"","",0},
+  {"Brother Anton",{6141},{},{152},0,1,34,"","",0},
+  {"Down the Scarlet Path (letter)",{1052},{},{13},0,1,34,"","",0},
   {"An Alarming Request",{92432},{},{88,89},0,1,30,"","",0},
   {"The Second Rebellion",{203},{},{116},0,1,30,"","",0},
   {"Bad Medicine",{204},{},{117},0,1,30,"","",0},
@@ -154,12 +154,13 @@ D.ITEMS = {
   {"Prospect of Faith",{724},{},{150},0,1,35,"","",0},
   {"Passing Word of a Threat",{725},{},{151},0,1,35,"","",0},
   {"Passing Word of a Threat",{726},{},{128},0,1,35,"","",0},
+  {"Down the Scarlet Path (ravagers)",{261},{},{113},0,1,34,"Kill 30 Undead Ravagers in the Valley of Bones, then return to Brother Anton.","",0},
 }
 -- trip, place, dungeon run, travel, notes, actions (o hand in, i pick up, w do here), waypoints (map, x, y, name, linked actions)
 D.STOPS = {
   {1,"Ironforge",0,"Start here","Paladin only: Jordan Stilwell stands outside the gates.",{{"i",14,"Librarian Mae Paledust"},{"i",56,"Jordan Stilwell"}},{{1455,75.0,12.5,"Mae Paledust",{1}},{1426,52.5,36.9,"Jordan Stilwell",{2}}}},
   {1,"Stormwind",0,"Deeprun Tram","",{{"i",112,"Brother Crowley"},{"i",90,"Shylamiir"},{"i",91,"High Sorcerer Andromath"}},{{1453,52.6,43.2,"Brother Crowley",{1}},{1453,31.5,62.6,"Shylamiir",{2}},{1453,48.7,87.6,"Andromath",{3}},{1453,21.8,56.9,"Boat to Auberdine",{}}}},
-  {1,"Nijel's Point, Desolace",0,"Boat to Auberdine, then fly","Brother Anton sends you to kill undead at the Kodo Graveyard.* Return to him for the step that sends you to Southshore. Needed for the 15,300 XP Scarlet Monastery quest.",{{"o",112,"Brother Anton"},{"i",113,"Brother Anton"}},{{1443,66.2,9.6,"Brother Anton, Nijel's Point",{1,2}}}},
+  {1,"Nijel's Point, Desolace",0,"Boat from Stormwind Harbor (21.8, 56.9) to Auberdine, then fly","Take Brother Anton's letter to Raleigh in Southshore to unlock In the Name of the Light.",{{"o",112,"Brother Anton"},{"i",152,"Brother Anton"},{"w",152,""},{"o",152,"Brother Anton"},{"i",113,"Brother Anton"}},{{1443,66.2,9.6,"Brother Anton, Nijel's Point",{1,2,4,5}},{1443,64.2,77.5,"Valley of Bones",{3}}}},
   {1,"Southshore",0,"Fly to Auberdine, then the loop boat from the south pier. Stay on at Menethil","Set both hearthstones here and learn the flight path.",{{"o",113,"Raleigh the Devout"},{"i",13,"Raleigh the Devout"},{"i",114,"Emissary Jacques"}},{{1439,32.3,44.1,"Loop boat",{}},{1424,51.5,58.4,"Raleigh",{1,2}},{1424,48.3,60.0,"Emissary Jacques",{3}},{1424,49.4,52.2,"Flight master",{}}}},
   {1,"Dalaran city",0,"Ride north","",{{"i",15,"Magus Olvek"}},{{1416,9.5,62.2,"Magus Olvek",{1}}}},
   {1,"City of Dalaran",1,"Ride to the sewer door by the lake","One Sewer Key lets you both in, but you each need to accept Heart of Disruption yourselves. Hand in to Modera at the door afterward.",{{"o",114,"Archmage Modera"},{"o",88,"Archmage Modera"},{"o",89,"Archmage Modera"},{"i",88,"Archmage Modera"},{"i",89,"Archmage Modera"},{"w",88,""},{"w",89,""},{"w",90,""},{"w",91,""}},{{1421,68.6,45.1,"Archmage Modera",{1,2,3,4,5}}}},
@@ -167,7 +168,7 @@ D.STOPS = {
   {1,"Ruins of Lordaeron",1,"Ride north to Tirisfal. Use the surface ruins, not Undercity","Check you both looted the letter, crest and insignia before leaving.",{{"o",92,"Captain Truman"},{"i",92,"Captain Truman"},{"i",93,""},{"i",94,""},{"i",95,""},{"w",92,""},{"w",93,""},{"w",94,""},{"w",95,""}},{{1420,64.3,67.2,"Ruins of Lordaeron",{}}}},
   {1,"Scarlet Monastery",1,"Ride northeast","Do Library first for The Scarlet Key, then Armory and Cathedral. The Graveyard has no Alliance quest.",{{"w",13,""},{"w",14,""},{"w",15,""}},{{1420,84.8,30.3,"Scarlet Monastery",{}}}},
   {1,"Southshore",0,"Hearthstone","",{{"o",13,"Raleigh the Devout"}},{{1424,51.5,58.4,"Raleigh",{1}}}},
-  {1,"Dalaran city",0,"Ride north","This one stop sets up four later dungeons. If Modera gave you Friend of the Kirin Tor, hand it to Archmage Celindra here.",{{"o",15,"Magus Olvek"},{"i",23,"Archmage Timear"},{"i",26,"Ranath Nightstride"},{"i",17,"Archmage Lan'dalock"},{"i",37,"Archmage Lan'dalock"}},{{1416,9.5,62.2,"Magus Olvek",{1}},{1416,15.4,74.1,"Archmage Timear",{2}},{1416,15.3,73.9,"Archmage Lan'dalock",{4,5}},{1416,17.8,66.0,"Ranath Nightstride",{3}}}},
+  {1,"Dalaran city",0,"Ride north","This one stop sets up four later dungeons. If Modera gave you Friend of the Kirin Tor, hand it to Archmage Celindra here.",{{"o",15,"Magus Olvek"},{"i",23,"Archmage Timear"},{"i",26,"Ranath Nightstride",later=true},{"i",17,"Archmage Lan'dalock",later=true},{"i",37,"Archmage Lan'dalock",later=true}},{{1416,9.5,62.2,"Magus Olvek",{1}},{1416,15.4,74.1,"Archmage Timear",{2}},{1416,15.3,73.9,"Archmage Lan'dalock",{4,5}},{1416,17.8,66.0,"Ranath Nightstride",{3}}}},
   {2,"Ironforge",0,"Ride to Southshore, then fly","",{{"o",14,"Librarian Mae Paledust"}},{{1455,75.0,12.5,"Mae Paledust",{1}}}},
   {2,"Stormwind",0,"Fly or tram","General Marcus Jonathan takes the insignias, Lady Dena Kennedy the crest, Orphan Matron Nightingale the letter. The letter then points to Darkshire.",{{"o",90,"Shylamiir"},{"o",91,"High Sorcerer Andromath"},{"o",93,"General Marcus Jonathan"},{"o",94,"Lady Dena Kennedy"},{"o",95,"Orphan Matron Nightingale"}},{{1453,31.5,62.6,"Shylamiir",{1}},{1453,48.7,87.6,"Andromath",{2}},{1453,69.2,82.7,"General Marcus Jonathan",{3}},{1453,68.6,28.2,"Lady Dena Kennedy",{4}},{1453,56.3,54.0,"Orphan Matron Nightingale",{5}}}},
   {2,"Rebel Camp, Stranglethorn",0,"Fly to Darkshire (finish the letter), then ride southwest","Do Yohwa's two quests at Kurzen's Compound, then Nimetz's Troll Witchery at the Skullsplitter ruins. That unlocks the Southshore bundle.",{{"o",115,"Sergeant Yohwa"},{"o",116,"Sergeant Yohwa"},{"o",117,"Brother Nimetz"},{"i",115,"Sergeant Yohwa"},{"i",116,"Sergeant Yohwa"},{"i",117,"Brother Nimetz"},{"i",118,"Brother Nimetz"}},{{1434,38.0,3.3,"Sergeant Yohwa",{1,2,4,5}},{1434,37.8,3.6,"Brother Nimetz",{3,6,7}},{1434,46.2,37.5,"Skullsplitter ruins",{}}}},
@@ -251,7 +252,7 @@ D.ORDER = {
 
 -- Leveling mode: the stops worth it for the paladin's XP, in order. keep = main quests that count, travel = directions that differ.
 D.LEVELING = {
-  order = {1,4,9,10,11,12,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,68,69,74},
+  order = {1,2,3,4,9,10,11,12,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,68,69,74},
   keep = {[14]=true,[13]=true,[23]=true,[26]=true,[17]=true,[37]=true,[24]=true,[25]=true,[21]=true,[22]=true,[1]=true,[2]=true,[3]=true,[4]=true,[5]=true,[6]=true,[7]=true,[8]=true,[9]=true,[10]=true,[11]=true,[12]=true,[27]=true,[28]=true,[29]=true,[30]=true,[31]=true,[16]=true,[18]=true,[19]=true,[32]=true,[33]=true,[34]=true,[35]=true,[38]=true,[39]=true,[40]=true,[41]=true,[42]=true,[43]=true,[44]=true,[45]=true,[46]=true,[47]=true,[48]=true},
-  travel = {[4]="Fly to Southshore",[9]="Ride north through Silverpine and Tirisfal Glades",[14]="Fly to Darkshire, then ride southwest",[48]="Fly to Booty Bay, take the boat to Ratchet, then ride south through the Barrens",[68]="Fly to Auberdine, then on to Moonglade",[74]="Fly to Ironforge, then take the tram"},
+  travel = {[4]="Fly to Southshore. From Kalimdor, fly to Auberdine and take the south pier loop boat. Stay on at Menethil.",[9]="Ride north through Silverpine and Tirisfal Glades",[14]="Fly to Darkshire, then ride southwest",[48]="Fly to Booty Bay, take the boat to Ratchet, then ride south through the Barrens",[68]="Fly to Auberdine, then on to Moonglade",[74]="Fly to Ironforge, then take the tram"},
 }
