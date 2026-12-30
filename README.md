@@ -1,6 +1,6 @@
 # Duo Route
 
-A step-by-step dungeon quest guide for WoW Forever, made for an Alliance hunter and paladin playing together. It shows the next stop, who needs which quest, and an arrow to the right person. In a party, both guides stay on the same stop.
+A step-by-step dungeon quest guide for WoW Forever, made for an Alliance hunter and paladin playing together. It shows the next stop, who needs which quest, and an arrow to the right person. In a party, both guides stay on the same stop. Pins and lines on the minimap and world map show the shortest order to see everyone.
 
 ## Install
 
@@ -21,5 +21,6 @@ It only downloads from this page and only changes the `DuoRoute` addon folder. Y
 - `/duoroute` shows or hides the guide
 - `/duoroute leveling` switches between the full route and the stops with the best XP for the paladin
 - `/duoroute 22` jumps to a stop
+- `/duoroute map` turns the map pins and route lines on or off
 - `/duoroute arrow` says what the arrow is doing
 - `/duoroute reset` puts the window and arrow back

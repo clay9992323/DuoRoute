@@ -243,6 +243,12 @@ D.STOPS = {
   {6,"Booty Bay",0,"Fly from Menethil","Last one. Done!",{{"o",75,"Scooty"}},{{1434,27.6,77.5,"Scooty",{1}}}},
 }
 
+-- Places with a fixed spot in a stop's order: 1 = on the way in, 2 = once everyone has been seen.
+D.ORDER = {
+  [2]={[4]=2}, [4]={[1]=1}, [14]={[3]=2}, [26]={[1]=1}, [34]={[4]=2}, [43]={[1]=2}, [46]={[1]=1}, [52]={[2]=2},
+  [58]={[1]=1,[2]=1,[3]=1}, [65]={[2]=2}, [71]={[1]=1}, [73]={[4]=2}, [78]={[4]=2},
+}
+
 -- Leveling mode: the stops worth it for the paladin's XP, in order. keep = main quests that count, travel = directions that differ.
 D.LEVELING = {
   order = {1,4,9,10,11,12,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,68,69,74},

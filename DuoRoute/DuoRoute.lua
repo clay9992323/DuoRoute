@@ -206,7 +206,8 @@ local function SendProgress(force)
   end)
 end
 
-local Refresh, GoTo
+local Refresh, GoTo, Path, DrawMinimap
+local upNext -- the stop after this one
 
 local function SetMode(level, at, quiet)
   db.mode, db.modeAt = level and "level" or nil, at
@@ -303,12 +304,19 @@ local function Known(...)
   return true
 end
 
+-- Positions usually come as a vector, but this client can also return a plain table.
+local function XY(pos)
+  if (issecretvalue and issecretvalue(pos)) or type(pos) ~= "table" then return end
+  if pos.GetXY then return pos:GetXY() end
+  return pos.x, pos.y
+end
+
 local function ToWorld(map, x, y)
   if not (C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return end
   local ok, continent, pos = pcall(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(x, y))
   if not (ok and continent and pos) then return end
-  local north, west = pos:GetXY()
-  return north, west, continent
+  local north, west = XY(pos)
+  if Known(north, west, continent) then return north, west, continent end
 end
 
 -- The game can block UnitPosition, so the map position is the second choice.
@@ -322,7 +330,7 @@ local function PlayerWorld()
     if not (ok and Known(map)) then return end
     local ok2, pos = pcall(C_Map.GetPlayerMapPosition, map, "player")
     if not (ok2 and pos) then return end
-    local x, y = pos:GetXY()
+    local x, y = XY(pos)
     if Known(x, y) then return ToWorld(map, x, y) end
   end
 end
@@ -348,18 +356,113 @@ local function WayRank(k, way, acts)
   return best
 end
 
--- The best waypoint on this continent, or else the best one anywhere.
+local path, pathFor, pathAt = {}, "", 0
+
+local function Yards(n1, w1, n2, w2) return math.sqrt((n1 - n2) ^ 2 + (w1 - w2) ^ 2) end
+
+-- The shortest order through list, from north, west to the place that comes after (if any). A stop has seven places at most.
+local function Shortest(list, north, west, after)
+  local best, bestLen, used, now = nil, math.huge, {}, {}
+  local function Try(n, w, len)
+    if len >= bestLen then return end
+    if #now == #list then
+      if after then
+        local an, aw = WayWorld(STOPS[db.stop][7][after])
+        len = len + Yards(n, w, an, aw)
+        if len >= bestLen then return end
+      end
+      best, bestLen = { unpack(now) }, len
+      return
+    end
+    for _, k in ipairs(list) do
+      if not used[k] then
+        local wn, ww = WayWorld(STOPS[db.stop][7][k])
+        used[k] = true
+        now[#now + 1] = k
+        Try(wn, ww, len + Yards(n, w, wn, ww))
+        now[#now] = nil
+        used[k] = nil
+      end
+    end
+  end
+  Try(north, west, 0)
+  return best or {}
+end
+
+local function Length(list, north, west)
+  local len = 0
+  for _, k in ipairs(list) do
+    local n, w = WayWorld(STOPS[db.stop][7][k])
+    len, north, west = len + Yards(north, west, n, w), n, w
+  end
+  return len
+end
+
+-- Everyone you can see now at this stop, in the shortest order. Straight lines, so it can't know about walls.
+local function Plan(list, north, west)
+  local order = D.ORDER[db.stop] or {}
+  local first, free, last, out = {}, {}, {}, {}
+  for _, k in ipairs(list) do
+    if k == picked then out[1] = k
+    else
+      local t = order[k] == 1 and first or order[k] == 2 and last or free
+      t[#t + 1] = k
+    end
+  end
+  for _, part in ipairs({ first, free, last }) do
+    if out[#out] then north, west = WayWorld(STOPS[db.stop][7][out[#out]]) end
+    if part == free then part = Shortest(free, north, west, last[1]) end
+    for _, k in ipairs(part) do out[#out + 1] = k end
+  end
+  -- Already past the way in? Then don't send you back to it.
+  while #out > 1 and out[1] ~= picked and order[out[1]] == 1 do
+    local an, aw = WayWorld(STOPS[db.stop][7][out[1]])
+    local bn, bw = WayWorld(STOPS[db.stop][7][out[2]])
+    local pn, pw = PlayerWorld()
+    if not pn or Yards(pn, pw, bn, bw) >= Yards(an, aw, bn, bw) then break end
+    visited[out[1]] = true
+    table.remove(out, 1)
+  end
+  return out
+end
+
+function Path()
+  local stop, north, west, here = STOPS[db.stop], PlayerWorld()
+  local ready1, later = {}, {}
+  for k, way in ipairs(stop[7]) do
+    local r = k == picked and 1 or WayRank(k, way, stop[6])
+    local wn, _, map = WayWorld(way)
+    if r and wn and map == here then
+      local t = r < 3 and ready1 or later
+      t[#t + 1] = k
+    end
+  end
+  local list = #ready1 > 0 and ready1 or later
+  local key = db.stop .. ":" .. (picked or 0) .. ":" .. table.concat(list, ",")
+  local now = GetTime()
+  if #list == 0 then
+    path, pathFor = {}, key
+  elseif key ~= pathFor then
+    path, pathFor, pathAt = Plan(list, north, west), key, now
+  elseif now - pathAt > 5 then
+    -- Look again as you move, but only switch when it saves some distance.
+    pathAt = now
+    local new = Plan(list, north, west)
+    if #new ~= #path or Length(new, north, west) < Length(path, north, west) - 15 then path = new end
+  end
+  return path
+end
+
+-- The next waypoint on your route, or else the best one anywhere.
 local function PickWay(here)
   local stop = STOPS[db.stop]
   if picked and stop[7][picked] then return stop[7][picked], picked end
+  local route = here and Path() or {}
+  if route[1] then return stop[7][route[1]], route[1] end
   local best, bestKey, bestRank
   for k, way in ipairs(stop[7]) do
     local r = WayRank(k, way, stop[6])
-    if r then
-      local _, _, map = WayWorld(way)
-      if here and map ~= here then r = r + 10 end
-      if not bestRank or r < bestRank then best, bestKey, bestRank = way, k, r end
-    end
+    if r and (not bestRank or r < bestRank) then best, bestKey, bestRank = way, k, r end
   end
   return best, bestKey
 end
@@ -375,10 +478,12 @@ end
 local function UpdateArrow()
   if not (arrow and db and me and ready) then return end
   arrow.body:SetShown(not db.hide)
-  if db.hide then return end
+  if db.hide then return DrawMinimap() end
   local stop = STOPS[db.stop]
-  if IsInInstance and IsInInstance() then return ArrowSays(stop[2], "Inside a dungeon", "dungeon") end
+  if IsInInstance and IsInInstance() then DrawMinimap() return ArrowSays(stop[2], "Inside a dungeon", "dungeon") end
   local north, west, here = PlayerWorld()
+  local mapOk, mapErr = pcall(DrawMinimap, north, west, here)
+  if not mapOk then db.mapInfo = "minimap: " .. tostring(mapErr) end
   local way, key = PickWay(here)
   if not way then return ArrowSays(stop[2], "Nobody left to see here", "no waypoint") end
   if not north then return ArrowSays(way[4], "Can't read your position here", "no position") end
@@ -604,6 +709,7 @@ end
 
 local function Draw()
   if not win then return end
+  upNext = NextStop(db.stop)
   win:SetShown(not db.hide)
   if db.hide then return end
   local stop = STOPS[db.stop]
@@ -676,6 +782,274 @@ function Refresh()
     Draw()
     CheckMove()
   end)
+end
+
+---------------------------------------------------------------------------
+-- Pins and route lines on the minimap and world map
+---------------------------------------------------------------------------
+
+local TEAL, DARK = { 0.55, 0.80, 0.78 }, { 0.05, 0.085, 0.078 }
+local VERBS = { o = "Hand in", i = "Pick up", w = "Do", n = "Do", m = "Get" }
+
+local function PinTip(self)
+  local stop = STOPS[self.stop]
+  local way = stop and stop[7][self.way]
+  if not way then return end
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:SetText(way[4], 1, 1, 1)
+  if self.stop ~= db.stop then GameTooltip:AddLine("Next: stop " .. self.stop .. ", " .. stop[2], GOLD[1], GOLD[2], GOLD[3], true) end
+  for _, a in ipairs(way[5]) do
+    local act, who = stop[6][a], {}
+    for _, w in ipairs(Players()) do
+      local _, now = Action(w, act)
+      if now then who[#who + 1] = NAME[w] end
+    end
+    if #who > 0 then
+      GameTooltip:AddLine(VERBS[act[1]] .. ": " .. ITEMS[act[2]][1] .. " (" .. table.concat(who, " and ") .. ")", 0.7, 0.78, 0.74, true)
+    end
+  end
+  GameTooltip:Show()
+end
+
+-- One set of pins and lines, reused on every redraw.
+local function Overlay(parent, anchor)
+  local o = CreateFrame("Frame", nil, parent)
+  o:SetAllPoints()
+  o.pins, o.lines, o.anchor = {}, {}, anchor
+  return o
+end
+
+local function Begin(o) o.usedPins, o.usedLines = 0, 0 end
+
+local function Finish(o)
+  for i = o.usedPins + 1, #o.pins do o.pins[i]:Hide() end
+  for i = o.usedLines + 1, #o.lines do o.lines[i]:Hide() end
+end
+
+local function AddPin(o, x, y, size, k, color, label, stop, way)
+  o.usedPins = o.usedPins + 1
+  local p = o.pins[o.usedPins]
+  if not p then
+    p = CreateFrame("Frame", nil, o)
+    p.ring = Art(p, "Dot", "BORDER", DARK, 0.95)
+    p.ring:SetAllPoints()
+    p.fill = Art(p, "Dot", "ARTWORK")
+    p.fill:SetPoint("CENTER")
+    p.num = Text(p, FONT, 10, DARK)
+    p.num:SetPoint("CENTER", 0, 0)
+    p.num:SetJustifyH("CENTER")
+    p.num:SetShadowOffset(0, 0)
+    p:EnableMouse(true)
+    -- Hovering works, clicks go through to the map.
+    if p.SetMouseClickEnabled then pcall(p.SetMouseClickEnabled, p, false) end
+    p:SetScript("OnEnter", PinTip)
+    p:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    o.pins[o.usedPins] = p
+  end
+  p.stop, p.way = stop, way
+  p:SetScale(1 / k)
+  p:SetSize(size, size)
+  p.fill:SetSize(size - 4, size - 4)
+  p.fill:SetVertexColor(color[1], color[2], color[3], 1)
+  p.num:SetFont(FONT, math.max(8, math.floor(size * 0.6)), "")
+  p.num:SetText(label or "")
+  p:ClearAllPoints()
+  p:SetPoint("CENTER", o, o.anchor, x * k, y * k)
+  p:Show()
+end
+
+local function AddLine(o, x1, y1, x2, y2, k, color, alpha)
+  for pass = 1, 2 do -- a dark edge first, so the line shows on any ground
+    o.usedLines = o.usedLines + 1
+    local l = o.lines[o.usedLines]
+    if not l then
+      l = o:CreateLine(nil, "BACKGROUND", nil, pass)
+      o.lines[o.usedLines] = l
+    end
+    local c = pass == 1 and DARK or color
+    l:SetColorTexture(c[1], c[2], c[3], pass == 1 and alpha * 0.6 or alpha)
+    l:SetThickness((pass == 1 and 4 or 2) / k)
+    l:SetStartPoint(o.anchor, o, x1, y1)
+    l:SetEndPoint(o.anchor, o, x2, y2)
+    l:Show()
+  end
+end
+
+-- The part of a line inside a box (or a circle, when r is given) around 0,0.
+local function Clip(x1, y1, x2, y2, hw, hh, r)
+  local dx, dy, a, b = x2 - x1, y2 - y1, 0, 1
+  if r then
+    local A, B, C = dx * dx + dy * dy, x1 * dx + y1 * dy, x1 * x1 + y1 * y1 - r * r
+    local D = B * B - A * C
+    if A < 1e-9 or D <= 0 then return end
+    D = math.sqrt(D)
+    a, b = math.max(0, (-B - D) / A), math.min(1, (-B + D) / A)
+  else
+    for _, e in ipairs({ { -dx, x1 + hw }, { dx, hw - x1 }, { -dy, y1 + hh }, { dy, hh - y1 } }) do
+      if math.abs(e[1]) < 1e-9 then
+        if e[2] < 0 then return end
+      elseif e[1] < 0 then a = math.max(a, e[2] / e[1])
+      else b = math.min(b, e[2] / e[1]) end
+    end
+  end
+  if a >= b then return end
+  return x1 + a * dx, y1 + a * dy, x1 + b * dx, y1 + b * dy
+end
+
+-- What both maps draw: each point is { north, west, way, stop, color, label }.
+local function Points(here)
+  local out, path = {}, Path()
+  local stop = STOPS[db.stop]
+  local far = #path == 0 -- you're on another continent: show everyone, in no order
+  if far then
+    path = {}
+    for k, way in ipairs(stop[7]) do
+      if WayRank(k, way, stop[6]) then path[#path + 1] = k end
+    end
+  end
+  for n, k in ipairs(path) do
+    local north, west, map = WayWorld(stop[7][k])
+    if north and map == here then
+      local place = #stop[7][k][5] == 0
+      out[#out + 1] = { north, west, k, db.stop, n == 1 and not far and GOLD or place and TEAL or INK, not far and #path > 1 and tostring(n) or nil }
+    end
+  end
+  if upNext and upNext ~= db.stop then
+    for k, way in ipairs(STOPS[upNext][7]) do
+      local north, west, map = WayWorld(way)
+      if north and map == here then
+        -- Only a ride gets a line. Flights, boats and hearthstones don't follow one.
+        out[#out + 1] = { north, west, k, upNext, MUTE, nil, next = true, ride = Travel(upNext):find("^Ride") ~= nil }
+        break
+      end
+    end
+  end
+  return out
+end
+
+local mini
+local OUTDOOR = { [0] = 233.3, 200, 166.7, 133.3, 100, 66.7 }
+
+function DrawMinimap(north, west, here)
+  if not mini then return end
+  local on = not db.hide and not db.noMap and north ~= nil and not (IsInInstance and IsInInstance())
+  mini:SetShown(on)
+  if not on then return end
+  local got, radius = pcall(function() return C_Minimap.GetViewRadius() end)
+  if not (got and Known(radius) and radius > 0) then radius = OUTDOOR[Minimap:GetZoom() or 0] or 200 end
+  local half = Minimap:GetWidth() / 2
+  local scale = half / radius
+  local turn = 0
+  if GetCVar and GetCVar("rotateMinimap") == "1" then
+    local ok, facing = pcall(GetPlayerFacing)
+    if ok and Known(facing) then turn = facing end
+  end
+  local cos, sin = math.cos(turn), math.sin(turn)
+  local function Screen(n, w)
+    local up, left = (n - north) * scale, (w - west) * scale
+    return -(left * cos - up * sin), up * cos + left * sin
+  end
+  -- Some minimap addons cut off the top and bottom.
+  local hw, hh, round = half - 5, Minimap:GetHeight() / 2 - 5, half - 5
+  if GetMinimapShape and GetMinimapShape() == "SQUARE" then
+    round = nil
+    local _, _, top, bottom = Minimap:GetHitRectInsets()
+    if Known(top, bottom) then hh = hh - math.max(top, bottom, 0) end
+  end
+  Begin(mini)
+  local px, py = 0, 0
+  for n, p in ipairs(Points(here)) do
+    local x, y = Screen(p[1], p[2])
+    if not p.next or p.ride then
+      local x1, y1, x2, y2 = Clip(px, py, x, y, hw, hh, round)
+      if x1 then
+        local far = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+        if px == 0 and py == 0 and far > 12 then x1, y1 = x1 + (x2 - x1) * 9 / far, y1 + (y2 - y1) * 9 / far end -- keep your own arrow clear
+        if far > 4 then AddLine(mini, x1, y1, x2, y2, 1, p.next and MUTE or n == 1 and GOLD or INK, p.next and 0.45 or n == 1 and 0.9 or 0.55) end
+      end
+      px, py = x, y
+    end
+    local out = round and math.sqrt(x * x + y * y) / round or math.max(math.abs(x) / hw, math.abs(y) / hh)
+    if out <= 1 then
+      AddPin(mini, x, y, p[6] and 15 or 12, 1, p[5], p[6], p[4], p[3])
+    elseif n == 1 then -- the one you're heading for waits on the edge
+      AddPin(mini, x / out, y / out, 10, 1, p[5], nil, p[4], p[3])
+    end
+  end
+  Finish(mini)
+end
+
+local world
+local corners = {}
+
+-- A spot in the world on the open map, 0 to 1 across and down.
+local function OnMap(map, continent, north, west)
+  local api = OpenMapAPI
+  if type(api) == "table" and api.IsStitched and api.CanvasFromWorldPos and api.IsStitched() then
+    local x, y = api.CanvasFromWorldPos(continent, north, west)
+    if Known(x, y) then return x, y, true end
+    return
+  end
+  local c = corners[map]
+  if not c then
+    local n0, w0, c0 = ToWorld(map, 0, 0)
+    local n1, w1, c1 = ToWorld(map, 1, 1)
+    c = n0 and n1 and c0 == c1 and n0 ~= n1 and w0 ~= w1 and { c0, n0, w0, n1, w1 } or { false }
+    corners[map] = c
+  end
+  if c[1] ~= continent then return end
+  return (west - c[3]) / (c[5] - c[3]), (north - c[2]) / (c[4] - c[2])
+end
+
+local function DrawWorld()
+  local map = WorldMapFrame:GetMapID()
+  Begin(world)
+  if map and me and ready and not db.hide and not db.noMap then
+    local canvas = WorldMapFrame:GetCanvas()
+    local w, h = canvas:GetWidth(), canvas:GetHeight()
+    local k = world:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local level = canvas:GetFrameLevel() + 2010
+    if type(OpenMapAPI) == "table" and OpenMapAPI.ArtTopLevel then level = math.max(level, (OpenMapAPI.ArtTopLevel() or 0) + 20) end
+    if world.level ~= level then world.level = level world:SetFrameLevel(math.min(level, 9990)) end
+    local north, west, here = PlayerWorld()
+    local target = PickWay(here) or STOPS[db.stop][7][1]
+    local continent = target and select(3, WayWorld(target)) or here
+    local px, py
+    if north and here == continent and not (IsInInstance and IsInInstance()) then px, py = OnMap(map, continent, north, west) end
+    for n, p in ipairs(continent and w > 0 and k > 0 and Points(continent) or {}) do
+      local x, y, whole = OnMap(map, continent, p[1], p[2])
+      if x then
+        if px and (not p.next or p.ride) then
+          local x1, y1, x2, y2 = px, py, x, y
+          if not whole then
+            x1, y1, x2, y2 = Clip(px - 0.5, py - 0.5, x - 0.5, y - 0.5, 0.5, 0.5)
+            if x1 then x1, y1, x2, y2 = x1 + 0.5, y1 + 0.5, x2 + 0.5, y2 + 0.5 end
+          end
+          if x1 then AddLine(world, x1 * w, -y1 * h, x2 * w, -y2 * h, k, p.next and MUTE or n == 1 and GOLD or INK, p.next and 0.6 or 0.9) end
+        end
+        if whole or (x >= 0 and x <= 1 and y >= 0 and y <= 1) then
+          AddPin(world, x * w, -y * h, p[6] and 18 or 15, k, p[5], p[6], p[4], p[3])
+        end
+        px, py = x, y
+      end
+    end
+  end
+  Finish(world)
+end
+
+local function BuildMaps()
+  if not mini and Minimap and Minimap.GetZoom then mini = Overlay(Minimap, "CENTER") end
+  if not world and WorldMapFrame and WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas() then
+    world = Overlay(WorldMapFrame:GetCanvas(), "TOPLEFT")
+    local wait = 1
+    world:SetScript("OnUpdate", function(_, dt)
+      wait = wait + dt
+      if wait < 0.05 then return end
+      wait = 0
+      local ok, err = pcall(DrawWorld)
+      if not ok then db.mapInfo = "world map: " .. tostring(err) end
+    end)
+  end
 end
 
 local function Build()
@@ -787,6 +1161,7 @@ local function Build()
     local ok, err = pcall(UpdateArrow)
     if not ok then db.arrowInfo = "error: " .. tostring(err) end
   end)
+  BuildMaps()
 end
 
 ---------------------------------------------------------------------------
@@ -859,8 +1234,12 @@ SlashCmdList.DUOROUTE = function(text)
     Place(arrow, "arrowPos")
   elseif text == "leveling" then
     return SetMode(not Leveling(), time())
+  elseif text == "map" then
+    db.noMap = not db.noMap or nil
+    print("Duo Route: map pins and route lines are " .. (db.noMap and "off." or "on."))
+    return
   elseif text == "arrow" then
-    print("Duo Route arrow: " .. (db.arrowInfo or "not started") .. ".")
+    print("Duo Route arrow: " .. (db.arrowInfo or "not started") .. "." .. (db.mapInfo and " Maps: " .. db.mapInfo or ""))
     return
   elseif text:match("^%d+$") and STOPS[tonumber(text)] then
     db.hide = nil
@@ -870,7 +1249,7 @@ SlashCmdList.DUOROUTE = function(text)
   elseif text == "" then
     db.hide = not db.hide or nil
   else
-    print("Duo Route: /duoroute shows or hides the guide. Add a stop number to jump to it, code for the web page code, leveling to switch the route, arrow to see what the arrow is doing, or reset to put the windows back.")
+    print("Duo Route: /duoroute shows or hides the guide. Add a stop number to jump to it, code for the web page code, leveling to switch the route, map to turn the map pins and lines on or off, arrow to see what the arrow is doing, or reset to put the windows back.")
     return
   end
   Draw()
