@@ -4,14 +4,17 @@ A step-by-step dungeon quest guide for WoW Forever, made for an Alliance hunter 
 
 ## Using the guide
 
-The gold outline marks the current action. Pink is the paladin and green is the hunter. Colored dots show who still needs a step. The quest log column shows slots used and the limit. The guide warns you when the current pickups need more space. It never abandons quests or deletes items.
+The guide opens with one action. The gold box shows where to go, what to do and who to talk to. Your status is on the left. Your partner’s character name and progress appear on the right once you sync. Until you get near the stop, the box also says how to travel there. Pink marks the paladin and green marks the hunter. **Not synced** means the guide has no live progress for that player.
 
-![Dalaran pickups and Scarlet Monastery progress with sample party data](docs/leveling-preview.png)
+![Southshore pickup and ravager progress in the simple guide, with Details open on the right](docs/leveling-preview.png)
 
-- Open **Next steps** to see what comes next. Click a row to inspect it and point the arrow there when a waypoint is available. Click the gold box to return to automatic directions.
-- Open **Pickups** to see the destination of each quest, or **Dungeon checks** to compare progress during a run. All four Dalaran pickups at stop 11 count in Leveling. Use the mouse wheel or page buttons for long lists.
-- Click the dungeon title to jump to a run. **Both of us** moves both guides. Choose **Just me** before browsing on your own.
-- Click the minus button for a compact tracker. Click the stop count to resume the route or the sync status to refresh party progress.
+Click **Details** to expand the guide. Click it again to return to the same action. Opening Details has no effect on your partner’s guide.
+
+- **Next steps** shows follow-ups. Select a row to inspect it or point the arrow at its waypoint. Click the gold box to resume automatic directions.
+- **Pickups** lists the dungeon each quest leads to. All four Dalaran pickups at stop 11 count in Leveling. **Dungeon checks** compares progress during a run. Page through long lists with the mouse wheel or page buttons.
+- The **Quest log** column shows slots used and the limit. The guide warns when the pickups need more space. It never abandons quests or deletes items.
+- Click the dropdown beside the stop number to jump to a dungeon. **Both of us** moves both guides. Select **Just me** to browse on your own.
+- Click **Full route** to switch to **Leveling**, or click **Leveling** to switch back. Click the stop count to resume the route or the sync status to request fresh progress.
 
 For both sets of counts, use this build on both characters. In a shared party, the addon exchanges quest log totals, available route objective counts and mallet status over the addon channel. The guide shows `--` when a count is unavailable. A partner running 2.5 can still share basic quest status.
 

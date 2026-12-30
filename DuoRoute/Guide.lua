@@ -47,7 +47,7 @@ end
 
 local function Status(v, w, l)
   local s = v.state[w]
-  if not s then return "Waiting", SOFT end
+  if not s then return "Not synced", v.sync == "Mismatch" and WARN or SOFT end
   if not l then return "Clear", MINT end
   if not l.id then return "Travel", SOFT end
   local info = s.info
@@ -77,6 +77,11 @@ local function Status(v, w, l)
   return "Missing", GOLD
 end
 
+local function Member(v, w)
+  if w == v.me then return "You" end
+  return v.partner or NAME[w]
+end
+
 local function PartySummary(v, line)
   local labels = {}
   for _, w in ipairs(v.both and {"p","h"} or {v.me}) do
@@ -84,6 +89,69 @@ local function PartySummary(v, line)
     labels[#labels+1] = name .. "  " .. Status(v,w,line)
   end
   return table.concat(labels,"     ")
+end
+
+-- Places read as an instruction, not only a name.
+local VISIT = {
+  ["Boat to Auberdine"] = "Take the boat to Auberdine", ["Loop boat"] = "Take the loop boat",
+  ["Flight master"] = "Go to the flight master", ["Feathermoon flight master"] = "Go to the Feathermoon flight master",
+  ["Deadmines"] = "Go to the Deadmines", ["Excavation Site"] = "Go to the Excavation Site",
+  ["Drowned City, underwater"] = "Go to the Drowned City, underwater",
+  ["Ruins of Lordaeron"] = "Go to the Ruins of Lordaeron", ["Uphill road"] = "Take the uphill road", ["Hall of Thanes passage"] = "Go to the Hall of Thanes passage",
+  ["Skullsplitter ruins"] = "Go to the Skullsplitter ruins", ["Strange Pylons"] = "Go to the Strange Pylons",
+  ["Lonebrow's Journal"] = "Find Lonebrow's Journal", ["Crumpled Map"] = "Find the Crumpled Map",
+  ["Melanie Sable"] = "See Melanie Sable", ["Talvash del Kissel"] = "See Talvash del Kissel",
+  ["Mordent Evenshade"] = "See Mordent Evenshade", ["Mithera"] = "See Mithera",
+}
+
+-- Lead with the stop and the task. A dungeon unlocked by a pickup is
+-- context for the checklist, not a destination for the current arrow.
+local function CurrentAction(v, l)
+  local stop = STOPS[v.n]
+  if v.finished then
+    if v.left > 0 then return "Route paused", "No tasks ready", "Open Details to check the remaining stops." end
+    return "Route complete", "All done", ""
+  end
+  if not l then return stop[2], "No tasks here", "Open Details to choose another stop." end
+  local way = l.way and stop[7][l.way]
+  local place, task, note = stop[2], l.text, l.sub or ""
+  local other = v.me == "p" and "h" or "p"
+  local partnerOnly = l.who and l.who[other] and not l.who[v.me]
+  if l.kind == "place" then
+    task, note = VISIT[l.text] or "Go to " .. l.text, ""
+  elseif l.kind == "missing" then
+    place, task, note = note:gsub("^Stop %d+ %- ", ""), "Pick up " .. l.text, "Missing for " .. stop[2]
+  elseif l.kind == "i" or l.kind == "o" then
+    local verb = l.kind == "i" and "Pick up" or "Turn in"
+    if not l.who then
+      task, note = "Check " .. l.text, ""
+    elseif l.kind == "i" and ITEMS[l.id][10] == 1 then
+      task, note = "Look for " .. l.text, "Random drop"
+    elseif l.kind == "o" and note:find("Not finished yet",1,true) then
+      task, note = "Finish " .. l.text, ITEMS[l.id][8]
+    else
+      task = verb .. " " .. l.text
+      if l.npc and l.npc ~= "" then note = "Talk to " .. note end
+    end
+  elseif l.kind == "w" or l.kind == "n" then
+    if way and way[4] ~= "" then place = way[4] end
+    if note ~= "" then task, note = note, l.text end
+    -- The return trip becomes its own step once the objective is complete.
+    local at = task:find(" in the " .. place .. ", then return to ", 1, true)
+    if at then task = task:sub(1, at-1) end
+  elseif l.kind == "m" then
+    task = l.verb .. " " .. l.text
+  end
+  if partnerOnly then
+    local name = Member(v, other)
+    if l.kind == "i" or l.kind == "o" or l.kind == "missing" then
+      task = name .. " needs to " .. task:gsub("^%u", string.lower)
+    else
+      task = "Help " .. name .. " with " .. l.text
+      note = l.sub or ""
+    end
+  end
+  return place, task, note, way
 end
 
 local function PickupCount(v, w)
@@ -107,7 +175,7 @@ local function Note(v, focus)
         low[#low+1] = NAME[w] .. " needs " .. deficit .. " more slot" .. (deficit == 1 and "" or "s")
       elseif need > 0 and w == v.me then
         local remain = free - need
-        forecast = remain == 0 and "These pickups will fill your quest log." or
+        forecast = remain == 0 and (need == 1 and "This pickup uses your last quest slot." or "These pickups will fill your quest log.") or
           ("You'll have " .. remain .. " free slot" .. (remain == 1 and "" or "s") .. " after these pickups.")
       end
     end
@@ -136,7 +204,7 @@ local function Note(v, focus)
     end
     if #remaining > 0 then return table.concat(remaining, ". ") .. ".", SOFT end
   end
-  return v.travel, SOFT
+  return v.far and "" or v.travel, SOFT -- the gold box already shows it
 end
 
 -- A checklist includes finished tasks, even after they vanish from Next steps.
@@ -176,7 +244,9 @@ local function List(v, tab, checks, focus)
     end
   else
     for _, l in ipairs(v.lines) do
-      if l.text and l ~= focus then rows[#rows+1] = l end
+      -- An arrival waypoint such as the boat to Southshore isn't a follow-up.
+      local arrival = l.kind == "place" and D.ORDER[v.n] and D.ORDER[v.n][l.way] == 1
+      if l.text and l ~= focus and not arrival then rows[#rows+1] = l end
     end
     -- When the work and hand-in share a stop, show who to return to.
     -- This is a preview only. It does not make that turn-in actionable.
@@ -201,7 +271,7 @@ end
 function D.NewGuide(api)
   local f = CreateFrame("Frame", "DuoRouteWindow", UIParent)
   f:SetSize(WIDTH, 180)
-  f.tab, f.page, f.rows = "steps", 1, {}
+  f.tab, f.page, f.rows, f.expanded = "steps", 1, {}, false
   api.rounded(f, "Shadow", 24, 10, "BACKGROUND", {0,0,0}, .52)
   api.rounded(f, "Panel", 14, 0, "BORDER", EDGE, 1)
   api.rounded(f, "Panel", 13, -1, "ARTWORK", PANEL, 1)
@@ -271,27 +341,36 @@ function D.NewGuide(api)
   Glyph(f, 0, PAD, 11, 21, GOLD)
   f.brand = Label(f, PAD+28, 13, 117, 15, INK, FONT)
   f.brand:SetText("Duo Route")
-  f.sync = Button(f, 96, 26, api.sync,
+  f.sync = Button(f, 84, 26, api.sync,
     function() return (api.syncNote()) end,
     function() return (select(2, api.syncNote())) .. " Click to sync." end)
-  Point(f.sync, WIDTH-164, 8)
-  f.sync.label = Label(f.sync, 14, 6, 82, 13, MINT)
+  Point(f.sync, WIDTH-216, 8)
+  f.sync.label = Label(f.sync, 14, 6, 70, 13, MINT)
   f.sync.dot = api.art(f.sync, "Dot", "ARTWORK", MINT)
   f.sync.dot:SetSize(7,7)
   Point(f.sync.dot, 1, 10)
-  f.fold = Icon("Fold", 13, api.fold, "Compact view", "Keep the quest and progress visible while you fight.")
-  Point(f.fold, WIDTH-61, 8)
+  f.details = Button(f, 85, 28, function()
+    f.expanded = not f.expanded
+    api.redraw()
+  end, "Details", "Show or hide route controls, quest log space and party sync.")
+  Point(f.details, WIDTH-126, 7)
+  api.rounded(f.details, "Panel", 7, 0, "BACKGROUND", EDGE, 1)
+  api.rounded(f.details, "Panel", 6, -1, "BORDER", RAISED, 1)
+  f.details.label = Label(f.details, 5, 6, 58, 14, INK, nil, "CENTER")
+  f.details.label:SetText("Details")
+  f.details.chevron = api.art(f.details,"Next","ARTWORK",GOLD)
+  f.details.chevron:SetSize(12,12)
+  f.details.chevron:SetPoint("RIGHT",-8,0)
   f.close = Icon("Close", 12, api.close, "Hide", "Use /duoroute to show the guide again.")
   Point(f.close, WIDTH-34, 8)
-  Box(f, 1, 41, WIDTH-2, 1, EDGE)
-  f.over = Label(f, PAD, 53, BODY, 12, GOLD)
+  f.over = Label(f, PAD, 0, 97, 12, GOLD)
   f.heading = Button(f, BODY, 26, function()
     f.tab, f.page = f.tab ~= "dungeons" and "dungeons" or "steps", 1
-    if f.folded then api.fold() else api.redraw() end
+    api.redraw()
   end, "Choose a dungeon", function()
     return (f.travel or "") .. " Click to choose a dungeon." .. (f.both and " This moves both guides." or "")
   end)
-  f.title = Label(f.heading, 0, 1, BODY-21, 19, INK, FONT)
+  f.title = Label(f.heading, 102, 5, BODY-122, 14, INK, nil, "RIGHT")
   f.chevron = api.art(f.heading,"Next","ARTWORK",GOLD)
   f.chevron:SetSize(13,13)
   f.chevron:SetPoint("RIGHT",-2,0)
@@ -300,16 +379,27 @@ function D.NewGuide(api)
   local body = CreateFrame("Frame", nil, f)
   f.body = body
   body:SetWidth(BODY)
-  f.card = Button(body, BODY, 56, function()
+  f.card = Button(f, BODY, 56, function()
+    if not f.selected then return end
     f.selected = nil
     api.pick(nil)
-  end, "Current action", "Select a step below to inspect it. Click here to resume automatic directions.")
-  Point(f.card, 0, 0)
+  end, function() if f.selected then return "Selected step" end end, "Click to resume automatic directions.")
+  Point(f.card, PAD, 45)
   api.rounded(f.card, "Panel", 9, 0, "BACKGROUND", { .57,.47,.32 }, 1)
   api.rounded(f.card, "Panel", 8, -1, "BORDER", RAISED, 1)
-  f.mark = Glyph(f.card,3,11,13,23,GOLD)
-  f.quest = Label(f.card, 43, 10, BODY-53, 14, GOLD, FONT)
-  f.task = Label(f.card, 43, 29, BODY-53, 13, SOFT)
+  f.place = Label(f.card, 13, 10, BODY-115, 14, GOLD)
+  f.coords = Label(f.card, BODY-102, 10, 89, 14, GOLD, nil, "RIGHT")
+  f.quest = Label(f.card, 13, 31, BODY-26, 16, INK, FONT)
+  f.task = Label(f.card, 13, 53, BODY-26, 14, SOFT)
+  f.way = Label(f.card, 13, 73, BODY-26, 14, MINT)
+  f.brief = {}
+  for _, w in ipairs({"p","h"}) do
+    local row = CreateFrame("Frame", nil, f)
+    row:SetWidth(BODY/2-4)
+    Glyph(row,w == "p" and 1 or 2,0,0,17,CLASS[w])
+    row.text = Label(row,22,1,BODY/2-26,14,INK)
+    f.brief[w] = row
+  end
   f.party = CreateFrame("Frame", nil, body)
   f.party:SetWidth(BODY)
   Label(f.party,0,0,94,11,SOFT):SetText("PARTY")
@@ -376,7 +466,6 @@ function D.NewGuide(api)
   f.more = Caption(Button(f.pager,86,26,function() Page(1) end,"Next page"),"More  >",13,GOLD)
   f.more:SetPoint("RIGHT")
   f.pagesText = Label(f.pager,90,6,BODY-180,13,SOFT,nil,"CENTER")
-  f:EnableMouseWheel(true)
   f:SetScript("OnMouseWheel",function(_,d) if f.pages > 1 then Page(d > 0 and -1 or 1) end end)
 
   local track = Box(f,0,0,BODY,2,EDGE)
@@ -436,26 +525,80 @@ function D.NewGuide(api)
     return top
   end
 
+  local function RenderCard(v, focus)
+    local place, task, note, way = CurrentAction(v, focus)
+    f.place:SetText(place)
+    f.place:SetWidth(way and BODY-115 or BODY-26)
+    f.coords:SetText(way and string.format("%.1f, %.1f",way[2],way[3]) or "")
+    local h = 16 + Height(f.place,15)
+    Point(f.quest,13,h)
+    f.quest:SetText(task)
+    h = h + Height(f.quest,18)
+    f.task:SetShown(note ~= "")
+    if note ~= "" then
+      Point(f.task,13,h+5)
+      f.task:SetText(note)
+      h = h + Height(f.task,15) + 5
+    end
+    -- How to get here, until you do.
+    local go = v.far and not v.finished and focus and focus.kind ~= "missing" and v.travel or ""
+    f.way:SetShown(go ~= "")
+    if go ~= "" then
+      Point(f.way,13,h+5)
+      f.way:SetText(go)
+      h = h + Height(f.way,15) + 5
+    end
+    f.card:SetHeight(h+12)
+    return 45+h+12
+  end
+
+  local function RenderBrief(v, focus, y)
+    local height = 0
+    for _, w in ipairs({"p","h"}) do
+      local row = f.brief[w]
+      local show = not f.expanded and not v.finished and focus ~= nil and focus.id ~= nil and (v.both or w == v.me)
+      row:SetShown(show)
+      if show then
+        local status, color = Status(v,w,focus)
+        if status == "Pick up" then status = w == v.me and "Need it" or "Needs it" end
+        local name = (w == "p" and "|cffff9dc2" or "|cffb1d980") .. Member(v,w) .. "|r"
+        row.text:SetText(name .. "   " .. status)
+        Color(row.text, color == GOLD and INK or color)
+        Point(row, w == v.me and PAD or PAD+BODY/2+4, y+11)
+        row:SetHeight(Height(row.text,17)+1)
+        height = math.max(height,row:GetHeight())
+      end
+    end
+    return y + (height > 0 and height+11 or 0)
+  end
+
+  local function Fit(height)
+    f:SetHeight(height)
+    local screen = UIParent:GetHeight()
+    if screen and screen > 0 then f:SetScale(math.min(1,(screen-18)/height)) end
+  end
+
+  local controls = { f.sync, f.over, f.heading, track, f.fill, f.back, f.forward, f.resume, f.mode, f.view }
   function f:Render(v)
     local stop = STOPS[v.n]
     if self.currentStop ~= v.n or self.level ~= v.level then
       self.page, self.selected = 1, nil
       if self.tab ~= "none" then self.tab = "steps" end
     end
-    self.currentStop, self.level, self.wayKey, self.folded = v.n, v.level, v.key, v.folded
+    self.currentStop, self.level, self.wayKey = v.n, v.level, v.key
     self.travel, self.both = v.travel, v.both
-    self.mode.label:SetText(v.level and "Leveling" or "Full route")
-    self.view.label:SetText(v.both and "Both of us" or "Just me")
-    self.resume.label:SetText(v.left .. (v.left == 1 and " stop left" or " stops left"))
-    self.fill:SetWidth(math.max(1, BODY * (1 - v.left / #v.route)))
+    self.details.chevron:SetRotation(self.expanded and math.pi/2 or -math.pi/2)
+    Color(self.details.label, self.expanded and GOLD or INK)
     self.sync.label:SetText(v.sync)
     local c = v.sync == "Synced" and MINT or v.sync == "Mismatch" and WARN or SOFT
     self.sync.dot:SetVertexColor(c[1], c[2], c[3], 1)
     Color(self.sync.label,c)
-    self.fold.icon:SetRotation(v.folded and math.pi or 0)
 
-    local checks, isRun = Checks(v)
-    if self.tab == "checks" and #checks == 0 then self.tab = "steps" end
+    local checks, isRun = {}, false
+    if self.expanded or self.selected then
+      checks, isRun = Checks(v)
+      if self.tab == "checks" and #checks == 0 then self.tab = "steps" end
+    end
     local focus, manual = Focus(v, self.selected)
     if self.tab == "checks" then
       for _, check in ipairs(checks) do
@@ -470,45 +613,38 @@ function D.NewGuide(api)
       self.selected = nil
       api.unpin()
     end
-    local title = (not isRun and focus and Dungeon(focus.id)) or stop[2]
-    local over = string.format("STOP %02d",v.n)
-    if v.finished then title, over = "All done", "ROUTE COMPLETE"
-    elseif v.folded and focus then
-      title = focus.text
-      over = over .. "   /   " .. stop[2] .. "   /   " .. focus.verb
-    elseif title ~= stop[2] then over = over .. "   /   " .. stop[2]
-    elseif isRun then over = over .. "   /   Dungeon run" end
-    if manual then over = over .. "   /   Selected" end
-    self.over:SetText(over)
-    local y = 56 + Height(self.over,13)
-    Point(self.heading, PAD, y)
-    self.title:SetText(title)
-    local height = Height(self.title,21)+3
-    self.heading:SetHeight(height)
-    y = y+height+9
-    local expanded = not v.folded and not v.finished
-    self.body:SetShown(expanded)
-    self.steps:SetShown(expanded)
-    self.checks:SetShown(expanded and #checks > 0)
+    -- Expanding the window never selects a step or broadcasts a route change.
+    local y = RenderCard(v,focus)
+    y = RenderBrief(v,focus,y)
+    for _, control in ipairs(controls) do control:SetShown(self.expanded) end
+    local showList = self.expanded and not v.finished
+    self.body:SetShown(showList)
+    self.steps:SetShown(showList)
+    self.checks:SetShown(showList and #checks > 0)
+    if not self.expanded then
+      self:EnableMouseWheel(false)
+      self.hint:Hide()
+      self.pager:Hide()
+      for _, row in ipairs(self.rows) do row:Hide() end
+      return Fit(y+14)
+    end
+
+    self.mode.label:SetText(v.level and "Leveling" or "Full route")
+    self.view.label:SetText(v.both and "Both of us" or "Just me")
+    self.resume.label:SetText(v.left .. (v.left == 1 and " stop left" or " stops left"))
+    self.fill:SetWidth(math.max(1, BODY * (1 - v.left / #v.route)))
+    local dungeon = not isRun and focus and Dungeon(focus.id)
+    self.over:SetText(string.format("Stop %02d",v.n) .. (manual and "  /  Selected" or ""))
+    self.title:SetText(dungeon and "For " .. dungeon or "Choose a dungeon")
+    Point(self.over,PAD,y+12)
+    Point(self.heading,PAD,y+6)
+    local header = math.max(Height(self.title,16),Height(self.over,15))+11
+    self.heading:SetHeight(header)
+    y = y+header+13
     local hint = ""
-    if expanded then
+    if showList then
       Point(self.body, PAD, y)
-      self.quest:SetText(focus and focus.text or "No tasks at this stop")
-      local desc = focus and focus.verb or "Use the arrows to change stops."
-      if focus then
-        local way = focus.way and stop[7][focus.way]
-        if focus.sub and focus.sub ~= "" then
-          desc = focus.kind == "w" and focus.sub or desc .. "  /  " .. focus.sub
-        end
-        if way then desc = desc .. string.format("  /  %.1f, %.1f", way[2],way[3]) end
-      end
-      local labelY = 14 + Height(self.quest,15)
-      Point(self.task,43,labelY)
-      self.task:SetText(desc)
-      local h = labelY+Height(self.task,14)+10
-      self.card:SetHeight(h)
-      Point(self.mark,11,math.floor((h-23)/2))
-      Point(self.party,0,h+13)
+      Point(self.party,0,0)
       local py = 19
       for _, w in ipairs({"p","h"}) do
         local r = self.members[w]
@@ -526,10 +662,14 @@ function D.NewGuide(api)
         end
       end
       self.party:SetHeight(py)
-      h = h+py+16
+      local h = py+3
       Point(self.rule,0,h)
       Point(self.note,0,h+8)
       local note,color = Note(v,focus)
+      if v.sync == "Mismatch" then
+        note = "Use the same Duo Route version on both characters. " .. note
+        color = WARN
+      end
       self.note:SetText(note)
       Color(self.note,color)
       h = h+Height(self.note,14)+18
@@ -546,30 +686,27 @@ function D.NewGuide(api)
       end
       y = y+40
       if self.tab == "steps" then
-        hint = (color == WARN and v.travel ~= "" and v.travel .. "  " or "") .. stop[5]
+        hint = stop[5]
       elseif self.tab == "dungeons" then
         hint = v.both and "Choose a dungeon to move both guides." or "Choose a dungeon to move your guide."
       end
     elseif v.finished then
-      hint = v.level and "Leveling complete. Switch to Full route for the other stops." or "No stops remaining."
-    elseif v.folded and focus then
-      hint = PartySummary(v,focus)
+      hint = v.left > 0 and "Check remaining stops with the arrows below."
+        or v.level and "Leveling complete. Switch to Full route for the other stops." or "No stops remaining."
     end
-    local menu = self.tab == "dungeons" and not v.folded
-    local rows = (expanded or menu) and self.tab ~= "none" and List(v,self.tab,checks,focus) or {}
-    if expanded and self.tab == "steps" and #rows == 0 and hint == "" then
+    local rows = (showList or self.tab == "dungeons") and self.tab ~= "none" and List(v,self.tab,checks,focus) or {}
+    if showList and self.tab == "steps" and #rows == 0 and hint == "" then
       hint = focus and "Last task at this stop." or "Click the stop count to resume the route."
     end
     y = RenderRows(v,rows,focus,y)
+    self:EnableMouseWheel(self.pages > 1)
     self.hint:SetShown(hint ~= "")
     if hint ~= "" then
       Point(self.hint,PAD,y+4)
       self.hint:SetText(hint)
       y = y + Height(self.hint,14)+10
     end
-    self:SetHeight(y+47)
-    local screen = UIParent:GetHeight()
-    if screen and screen > 0 then self:SetScale(math.min(1,(screen-18)/(y+47))) end
+    Fit(y+47)
   end
   return f
 end
