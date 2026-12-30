@@ -6,7 +6,7 @@
 
 local ADDON, D = ...
 local ITEMS, STOPS = D.ITEMS, D.STOPS
-local PREFIX, VERSION = "DUOROUTE", "2"
+local PREFIX, VERSION = "DUOROUTE", "3" -- separate progress slot for the ravagers
 local MALLET = 9240 -- Mallet of Zul'Farrak
 local ARRIVE = 12 -- yards
 local NAME = { h = "Hunter", p = "Paladin" }
@@ -112,10 +112,15 @@ local function Needs(w, i)
   return true
 end
 
--- Pickups that open only after another quest is handed in at the same stop.
-for _, stop in ipairs(STOPS) do
+-- Keep the pickup location for missing dungeon quests. A separate work action
+-- can guide an unfinished quest without sending the player to its turn-in.
+local pickup, hasWork = {}, {}
+for n, stop in ipairs(STOPS) do
   for _, act in ipairs(stop[6]) do
+    if act[1] == "w" then hasWork[act[2]] = true end
     if act[1] == "i" then
+      pickup[act[2]] = n
+      -- Pickups that open only after another quest is handed in at this stop.
       act.after = {}
       for _, first in ipairs(stop[6]) do
         if first[1] == "o" then
@@ -141,11 +146,16 @@ local function Action(w, act)
   local kind, i = act[1], act[2]
   if not Needs(w, i) then return false, false end
   local code, it = state[w][i], ITEMS[i]
+  -- Some setup steps have only a hand-in and no separate work action.
+  -- Keep those navigable. The ravager step is shared by both routes.
+  local guided = Leveling() or it[2][1] == 261 or it[2][1] == 1052
   if kind == "o" then
+    if guided and (code == 0 or (code == 1 and hasWork[i])) then return false, false end
     return true, code > 0
   elseif kind == "i" then
     return code == 0, code == 0 and state[w].lv >= it[7] and it[10] == 0 and not Waiting(w, act)
   elseif kind == "w" then
+    if guided and code == 0 then return false, false end
     return code < 2, code == 1
   elseif kind == "n" then -- worth doing here, but the quest can't be finished here
     return code == 1, false
@@ -167,6 +177,13 @@ local function StopStatus(n)
 end
 
 local function NextStop(from)
+  -- A saved Southshore stop may predate the restored Scarlet prerequisites.
+  if Leveling() and from == 4 then
+    for n = 2, 3 do
+      local _, now = StopStatus(n)
+      if now then return n end
+    end
+  end
   local route = Route()
   local at = Spot(from) or 0
   for k = 1, #route do
@@ -202,7 +219,7 @@ local function SendProgress(force)
     local s = state[me]
     local msg = table.concat({ "S" .. VERSION, me, s.lv, s.m and 1 or 0, Pack(s) }, ";")
     if (force or msg ~= lastSent) and Send(msg) then lastSent = msg end
-    if force and db.modeAt then Send("M;" .. me .. ";" .. (Leveling() and 1 or 0) .. ";" .. db.modeAt) end
+    if force and db.view ~= "me" and db.modeAt then Send("M;" .. me .. ";" .. (Leveling() and 1 or 0) .. ";" .. db.modeAt) end
   end)
 end
 
@@ -210,9 +227,9 @@ local Refresh, GoTo, Path, DrawMinimap
 local upNext -- the stop after this one
 
 local function SetMode(level, at, quiet)
-  db.mode, db.modeAt = level and "level" or nil, at
+  db.mode, db.modeAt = level and "level" or nil, db.view ~= "me" and at or nil
   local first = NextStop(0)
-  if not quiet then Send("M;" .. me .. ";" .. (level and 1 or 0) .. ";" .. at) end
+  if not quiet and db.view ~= "me" then Send("M;" .. me .. ";" .. (level and 1 or 0) .. ";" .. at) end
   GoTo(first or Route()[1], first == nil, quiet)
 end
 
@@ -226,6 +243,7 @@ local function Receive(msg, sender)
     local s = v == VERSION and Unpack(lv, codes, m == "1")
     if not s then
       db.mismatch = true
+      state[other], db.partner = nil, nil
     else
       db.mismatch = nil
       state[other] = s
@@ -234,6 +252,7 @@ local function Receive(msg, sender)
     Refresh()
     return
   end
+  if db.mismatch then return end
   -- If the two of you differ, the latest switch wins.
   local who, level, at = msg:match("^M;([hp]);([01]);(%d+)$")
   if who then
@@ -687,6 +706,28 @@ local function Lines()
           end
           line.on = line.way ~= nil and line.way == key
           out[#out + 1] = line
+        end
+      end
+    end
+  end
+  -- In a mixed party a quest can be active for one and missing for the other.
+  -- Point out the pickup separately and never aim the dungeon arrow at it.
+  if Leveling() and stop[3] == 1 then
+    local first = true
+    for _, act in ipairs(stop[6]) do
+      local i = act[2]
+      local n = pickup[i]
+      if act[1] == "w" and n and n < db.stop and Spot(n) and ITEMS[i][10] == 0 then
+        local who = {}
+        for _, w in ipairs(Players()) do
+          if state[w][i] == 0 and Needs(w, i) then
+            who[#who + 1], who[w] = NAME[w], true
+          end
+        end
+        if #who > 0 then
+          if first then out[#out + 1] = { head = "Missing pickup" } first = false end
+          out[#out + 1] = { text = ITEMS[i][1], who = who, tip = table.concat(who, " and "),
+            sub = "Stop " .. n .. " - " .. STOPS[n][2] }
         end
       end
     end
