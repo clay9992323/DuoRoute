@@ -1066,6 +1066,7 @@ end
 
 local function Build()
   win = D.NewGuide({
+    size = function() return (db.size or 100) / 100 end,
     text = Text, art = Art, rounded = Rounded, tip = Tip, drag = Drag,
     syncNote = SyncNote, step = Step, redraw = Draw,
     close = function()
@@ -1094,21 +1095,22 @@ local function Build()
   Movable(win, "winPos")
 
   arrow = CreateFrame("Frame", "DuoRouteArrow", UIParent)
-  arrow:SetSize(60, 60)
+  arrow:SetSize(46, 46)
+  arrow:SetScale((db.size or 100) / 100)
   Movable(arrow, "arrowPos")
   arrow.body = CreateFrame("Frame", nil, arrow)
   arrow.body:SetAllPoints()
   arrow.tex = Art(arrow.body, "Arrow")
   arrow.tex:SetAllPoints()
   arrow.dot = Art(arrow.body, "Dot", "ARTWORK", GOLD)
-  arrow.dot:SetSize(12, 12)
-  arrow.dot:SetPoint("BOTTOM", 0, 8)
-  arrow.name = Text(arrow.body, FONT, 13, INK, "OUTLINE")
+  arrow.dot:SetSize(10, 10)
+  arrow.dot:SetPoint("BOTTOM", 0, 6)
+  arrow.name = Text(arrow.body, FONT, 12, INK, "OUTLINE")
   arrow.name:SetPoint("TOP", arrow, "BOTTOM", 0, 0)
   arrow.name:SetJustifyH("CENTER")
-  arrow.note = Text(arrow.body, FONT, 12, GOLD, "OUTLINE")
-  arrow.note:SetPoint("TOP", arrow.name, "BOTTOM", 0, -3)
-  arrow.note:SetWidth(260)
+  arrow.note = Text(arrow.body, FONT, 11, GOLD, "OUTLINE")
+  arrow.note:SetPoint("TOP", arrow.name, "BOTTOM", 0, -2)
+  arrow.note:SetWidth(220)
   arrow.note:SetJustifyH("CENTER")
   local wait = 0
   arrow:SetScript("OnUpdate", function(_, dt)
@@ -1191,6 +1193,14 @@ SlashCmdList.DUOROUTE = function(text)
     Place(arrow, "arrowPos")
   elseif text == "leveling" then
     return SetMode(not Leveling(), time())
+  elseif text:match("^size") then
+    local size = tonumber(text:match("^size%s+(%d+)%%?$"))
+    if not size or size < 60 or size > 150 then
+      print("Duo Route is at " .. (db.size or 100) .. "% size. Type /duoroute size and a number from 60 to 150 to change it.")
+      return
+    end
+    db.size = size ~= 100 and size or nil
+    arrow:SetScale(size / 100)
   elseif text == "map" then
     db.noMap = not db.noMap or nil
     print("Duo Route: map pins and route lines are " .. (db.noMap and "off." or "on."))
@@ -1206,7 +1216,7 @@ SlashCmdList.DUOROUTE = function(text)
   elseif text == "" then
     db.hide = not db.hide or nil
   else
-    print("Duo Route: /duoroute shows or hides the guide. Add a stop number to jump to it, code for the web page code, leveling to switch the route, map to turn the map pins and lines on or off, arrow to see what the arrow is doing, or reset to put the windows back.")
+    print("Duo Route: /duoroute shows or hides the guide. Add a stop number to jump to it, code for the web page code, leveling to switch the route, size 80 to make it smaller, map to turn the map pins and lines on or off, arrow to see what the arrow is doing, or reset to put the windows back.")
     return
   end
   Draw()

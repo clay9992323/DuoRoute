@@ -2,7 +2,7 @@
 -- selects a focus, formats the current state and forwards explicit clicks.
 local _, D = ...
 local ITEMS, STOPS = D.ITEMS, D.STOPS
-local WIDTH, PAD, PAGE = 368, 16, 4
+local WIDTH, PAD, PAGE = 290, 10, 4
 local BODY = WIDTH - PAD * 2
 local FONT, SMALL = "Fonts\\FRIZQT__.TTF", "Fonts\\ARIALN.TTF"
 local PANEL, RAISED, DARK = { .115,.119,.13 }, { .16,.165,.18 }, { .085,.089,.10 }
@@ -204,7 +204,7 @@ local function Note(v, focus)
     end
     if #remaining > 0 then return table.concat(remaining, ". ") .. ".", SOFT end
   end
-  return v.far and "" or v.travel, SOFT -- the gold box already shows it
+  return v.far and "" or v.travel, SOFT -- the current action already shows it
 end
 
 -- A checklist includes finished tasks, even after they vanish from Next steps.
@@ -270,7 +270,7 @@ end
 
 function D.NewGuide(api)
   local f = CreateFrame("Frame", "DuoRouteWindow", UIParent)
-  f:SetSize(WIDTH, 180)
+  f:SetSize(WIDTH, 100)
   f.tab, f.page, f.rows, f.expanded = "steps", 1, {}, false
   api.rounded(f, "Shadow", 24, 10, "BACKGROUND", {0,0,0}, .52)
   api.rounded(f, "Panel", 14, 0, "BORDER", EDGE, 1)
@@ -309,8 +309,8 @@ function D.NewGuide(api)
     api.tip(b, title, hint)
     return b
   end
-  local function Icon(name, size, click, title, hint)
-    local b = Button(f, 26, 26, click, title, hint)
+  local function Icon(name, size, click, title, hint, parent)
+    local b = Button(parent or f, 21, 21, click, title, hint)
     b.icon = api.art(b, name, "ARTWORK", INK, .78)
     b.icon:SetSize(size,size)
     b.icon:SetPoint("CENTER")
@@ -324,7 +324,7 @@ function D.NewGuide(api)
     return b
   end
   local function Tab(name)
-    local b = Button(f, (BODY-8)/2, 31, function()
+    local b = Button(f, (BODY-6)/2, 23, function()
       f.tab, f.page = f.tab ~= name and name or "none", 1
       api.redraw()
     end, name == "steps" and "Next steps" or "Checklist", "Click again to collapse.")
@@ -335,94 +335,81 @@ function D.NewGuide(api)
     b.active:SetPoint("BOTTOMLEFT", 9, 1)
     b.active:SetPoint("BOTTOMRIGHT", -9, 1)
     b.active:SetHeight(2)
-    return Caption(b, "", 14, INK)
+    return Caption(b, "", 12, INK)
   end
 
-  Glyph(f, 0, PAD, 11, 21, GOLD)
-  f.brand = Label(f, PAD+28, 13, 117, 15, INK, FONT)
-  f.brand:SetText("Duo Route")
-  f.sync = Button(f, 84, 26, api.sync,
-    function() return (api.syncNote()) end,
-    function() return (select(2, api.syncNote())) .. " Click to sync." end)
-  Point(f.sync, WIDTH-216, 8)
-  f.sync.label = Label(f.sync, 14, 6, 70, 13, MINT)
-  f.sync.dot = api.art(f.sync, "Dot", "ARTWORK", MINT)
-  f.sync.dot:SetSize(7,7)
-  Point(f.sync.dot, 1, 10)
-  f.details = Button(f, 85, 28, function()
+  -- The current action is the top of the window. Its buttons sit in the corner.
+  f.card = Button(f, WIDTH, 56, function()
+    if not f.selected then return end
+    f.selected = nil
+    api.pick(nil)
+  end, function() if f.selected then return "Selected step" end end, "Click to resume automatic directions.")
+  Point(f.card, 0, 0)
+  f.place = Label(f.card, PAD, 8, BODY-42, 12, GOLD)
+  f.coords = Label(f.card, WIDTH-122, 8, 72, 12, GOLD, nil, "RIGHT")
+  f.quest = Label(f.card, PAD, 24, BODY, 14, INK, FONT)
+  f.task = Label(f.card, PAD, 41, BODY, 12, SOFT)
+  f.way = Label(f.card, PAD, 56, BODY, 12, MINT)
+  f.details = Icon("Next", 11, function()
     f.expanded = not f.expanded
     api.redraw()
-  end, "Details", "Show or hide route controls, quest log space and party sync.")
-  Point(f.details, WIDTH-126, 7)
-  api.rounded(f.details, "Panel", 7, 0, "BACKGROUND", EDGE, 1)
-  api.rounded(f.details, "Panel", 6, -1, "BORDER", RAISED, 1)
-  f.details.label = Label(f.details, 5, 6, 58, 14, INK, nil, "CENTER")
-  f.details.label:SetText("Details")
-  f.details.chevron = api.art(f.details,"Next","ARTWORK",GOLD)
-  f.details.chevron:SetSize(12,12)
-  f.details.chevron:SetPoint("RIGHT",-8,0)
-  f.close = Icon("Close", 12, api.close, "Hide", "Use /duoroute to show the guide again.")
-  Point(f.close, WIDTH-34, 8)
-  f.over = Label(f, PAD, 0, 97, 12, GOLD)
-  f.heading = Button(f, BODY, 26, function()
+  end, "Details", "Show or hide route controls, quest log space and party sync.", f.card)
+  Point(f.details, WIDTH-46, 4)
+  f.close = Icon("Close", 10, api.close, "Hide", "Use /duoroute to show the guide again.", f.card)
+  Point(f.close, WIDTH-25, 4)
+  f.sync = Button(f, 80, 18, api.sync,
+    function() return (api.syncNote()) end,
+    function() return (select(2, api.syncNote())) .. " Click to sync." end)
+  f.sync.label = Label(f.sync, 11, 2, 69, 11, MINT)
+  f.sync.dot = api.art(f.sync, "Dot", "ARTWORK", MINT)
+  f.sync.dot:SetSize(6,6)
+  Point(f.sync.dot, 1, 5)
+  f.over = Label(f, PAD, 0, 92, 11, GOLD)
+  f.heading = Button(f, BODY, 20, function()
     f.tab, f.page = f.tab ~= "dungeons" and "dungeons" or "steps", 1
     api.redraw()
   end, "Choose a dungeon", function()
     return (f.travel or "") .. " Click to choose a dungeon." .. (f.both and " This moves both guides." or "")
   end)
-  f.title = Label(f.heading, 102, 5, BODY-122, 14, INK, nil, "RIGHT")
+  f.title = Label(f.heading, 94, 3, BODY-110, 12, INK, nil, "RIGHT")
   f.chevron = api.art(f.heading,"Next","ARTWORK",GOLD)
-  f.chevron:SetSize(13,13)
+  f.chevron:SetSize(11,11)
   f.chevron:SetPoint("RIGHT",-2,0)
   f.chevron:SetRotation(-math.pi/2)
 
   local body = CreateFrame("Frame", nil, f)
   f.body = body
   body:SetWidth(BODY)
-  f.card = Button(f, BODY, 56, function()
-    if not f.selected then return end
-    f.selected = nil
-    api.pick(nil)
-  end, function() if f.selected then return "Selected step" end end, "Click to resume automatic directions.")
-  Point(f.card, PAD, 45)
-  api.rounded(f.card, "Panel", 9, 0, "BACKGROUND", { .57,.47,.32 }, 1)
-  api.rounded(f.card, "Panel", 8, -1, "BORDER", RAISED, 1)
-  f.place = Label(f.card, 13, 10, BODY-115, 14, GOLD)
-  f.coords = Label(f.card, BODY-102, 10, 89, 14, GOLD, nil, "RIGHT")
-  f.quest = Label(f.card, 13, 31, BODY-26, 16, INK, FONT)
-  f.task = Label(f.card, 13, 53, BODY-26, 14, SOFT)
-  f.way = Label(f.card, 13, 73, BODY-26, 14, MINT)
   f.brief = {}
   for _, w in ipairs({"p","h"}) do
     local row = CreateFrame("Frame", nil, f)
     row:SetWidth(BODY/2-4)
-    Glyph(row,w == "p" and 1 or 2,0,0,17,CLASS[w])
-    row.text = Label(row,22,1,BODY/2-26,14,INK)
+    Glyph(row,w == "p" and 1 or 2,0,0,14,CLASS[w])
+    row.text = Label(row,18,1,BODY/2-22,12,INK)
     f.brief[w] = row
   end
   f.party = CreateFrame("Frame", nil, body)
   f.party:SetWidth(BODY)
-  Label(f.party,0,0,94,11,SOFT):SetText("PARTY")
-  Label(f.party,111,0,135,11,SOFT):SetText("STATUS")
-  Label(f.party,BODY-79,0,79,11,SOFT,nil,"RIGHT"):SetText("QUEST LOG")
+  Label(f.party,84,0,110,10,SOFT):SetText("STATUS")
+  Label(f.party,BODY-64,0,64,10,SOFT,nil,"RIGHT"):SetText("QUEST LOG")
   f.members = {}
   for _, w in ipairs({"p", "h"}) do
     local r = CreateFrame("Frame", nil, f.party)
-    r:SetSize(BODY, 21)
-    Glyph(r,w == "p" and 1 or 2,0,1,16,CLASS[w])
-    r.name = Label(r, 22, 1, 88, 13, CLASS[w], FONT)
+    r:SetSize(BODY, 17)
+    Glyph(r,w == "p" and 1 or 2,0,0,14,CLASS[w])
+    r.name = Label(r, 18, 1, 64, 11, CLASS[w], FONT)
     r.name:SetText(NAME[w])
-    r.status = Label(r, 111, 1, BODY-193, 14, INK)
-    r.space = Label(r, BODY-79, 1, 79, 14, INK,nil,"RIGHT")
+    r.status = Label(r, 84, 1, BODY-150, 12, INK)
+    r.space = Label(r, BODY-64, 1, 64, 12, INK,nil,"RIGHT")
     f.members[w] = r
   end
   f.rule = Box(body,0,0,BODY,1,EDGE)
-  f.note = Label(body,0,0,BODY,13,SOFT)
+  f.note = Label(body,0,0,BODY,12,SOFT)
   f.steps, f.checks = Tab("steps"), Tab("checks")
 
   -- Reuse a fixed number of rows, including at stops with many actions.
   local function Row()
-    local r = Button(f, BODY, 32, function(self)
+    local r = Button(f, BODY, 26, function(self)
       local l = self.line
       if l.kind == "after" then return end
       if l.jump then
@@ -442,50 +429,50 @@ function D.NewGuide(api)
       return tip .. (l.way and " Click to point the arrow here." or " Click to inspect.")
     end)
     r.rule = Box(r,0,0,BODY,1,EDGE)
-    r.title = Label(r,0,7,BODY-30,13,INK,FONT)
-    r.sub = Label(r,0,23,BODY,13,SOFT)
+    r.title = Label(r,0,5,BODY-26,12,INK,FONT)
+    r.sub = Label(r,0,18,BODY,12,SOFT)
     r.dots = {}
     for k,w in ipairs({"p","h"}) do
       local dot = api.art(r,"Dot","ARTWORK",CLASS[w])
-      dot:SetSize(7,7)
-      Point(dot,BODY-20+(k-1)*11,10)
+      dot:SetSize(6,6)
+      Point(dot,BODY-17+(k-1)*9,8)
       r.dots[w] = dot
     end
     return r
   end
   for k = 1,PAGE do f.rows[k] = Row() end
-  f.hint = Label(f,PAD,0,BODY,13,SOFT)
+  f.hint = Label(f,PAD,0,BODY,12,SOFT)
   f.pager = CreateFrame("Frame", nil, f)
-  f.pager:SetSize(BODY,26)
+  f.pager:SetSize(BODY,20)
   local function Page(dir)
     f.page = math.max(1, math.min(f.pages or 1, f.page + dir))
     api.redraw()
   end
-  f.prev = Caption(Button(f.pager,86,26,function() Page(-1) end,"Previous page"),"<  Previous",13,GOLD)
+  f.prev = Caption(Button(f.pager,76,20,function() Page(-1) end,"Previous page"),"<  Previous",12,GOLD)
   f.prev:SetPoint("LEFT")
-  f.more = Caption(Button(f.pager,86,26,function() Page(1) end,"Next page"),"More  >",13,GOLD)
+  f.more = Caption(Button(f.pager,76,20,function() Page(1) end,"Next page"),"More  >",12,GOLD)
   f.more:SetPoint("RIGHT")
-  f.pagesText = Label(f.pager,90,6,BODY-180,13,SOFT,nil,"CENTER")
+  f.pagesText = Label(f.pager,80,4,BODY-160,12,SOFT,nil,"CENTER")
   f:SetScript("OnMouseWheel",function(_,d) if f.pages > 1 then Page(d > 0 and -1 or 1) end end)
 
   local track = Box(f,0,0,BODY,2,EDGE)
   track:ClearAllPoints()
-  track:SetPoint("BOTTOMLEFT", PAD, 38)
+  track:SetPoint("BOTTOMLEFT", PAD, 28)
   f.fill = f:CreateTexture(nil,"OVERLAY")
   f.fill:SetColorTexture(GOLD[1],GOLD[2],GOLD[3],.88)
-  f.fill:SetPoint("BOTTOMLEFT", PAD, 38)
+  f.fill:SetPoint("BOTTOMLEFT", PAD, 28)
   f.fill:SetHeight(2)
-  f.back = Icon("Next", 13, function() api.step(-1) end, "Previous stop")
+  f.back = Icon("Next", 11, function() api.step(-1) end, "Previous stop")
   f.back.icon:SetTexCoord(1,0,0,1)
-  f.back:SetPoint("BOTTOMLEFT", 6, 6)
-  f.forward = Icon("Next", 13, function() api.step(1) end, "Next stop")
-  f.forward:SetPoint("BOTTOMLEFT", 33, 6)
-  f.resume = Caption(Button(f, 99, 27, api.resume, "Resume the route", "Jump to the next actionable stop."),"",13,SOFT)
-  f.resume:SetPoint("BOTTOMLEFT", 60, 5)
-  f.mode = Caption(Button(f, 86, 27, api.mode, "Route mode", "Toggle Leveling and Full route."),"",14,GOLD)
-  f.mode:SetPoint("BOTTOMRIGHT",  -108, 5)
-  f.view = Caption(Button(f, 96, 27, api.view,"Party view","Switch between Both of us and Just me."),"",14,INK)
-  f.view:SetPoint("BOTTOMRIGHT", -9, 5)
+  f.back:SetPoint("BOTTOMLEFT", 5, 4)
+  f.forward = Icon("Next", 11, function() api.step(1) end, "Next stop")
+  f.forward:SetPoint("BOTTOMLEFT", 27, 4)
+  f.resume = Caption(Button(f, 80, 21, api.resume, "Resume the route", "Jump to the next actionable stop."),"",11,SOFT)
+  f.resume:SetPoint("BOTTOMLEFT", 50, 4)
+  f.mode = Caption(Button(f, 68, 21, api.mode, "Route mode", "Toggle Leveling and Full route."),"",12,GOLD)
+  f.mode:SetPoint("BOTTOMRIGHT", -82, 4)
+  f.view = Caption(Button(f, 74, 21, api.view,"Party view","Switch between Both of us and Just me."),"",12,INK)
+  f.view:SetPoint("BOTTOMRIGHT", -6, 4)
 
   local function RenderRows(v, rows, action, top)
     f.pages = math.max(1, math.ceil(#rows / PAGE))
@@ -500,16 +487,16 @@ function D.NewGuide(api)
         if f.tab ~= "checks" then title = "|cffb7b9c1" .. l.verb .. "   |r" .. title end
         r.title:SetText(title)
         Color(r.title, (action and Key(action) == Key(l) or l.jump == v.n) and GOLD or INK)
-        local h = Height(r.title,14) + 8
+        local h = Height(r.title,12) + 5
         local sub = l.detail or l.sub or ""
         r.sub:SetShown(sub ~= "")
         if sub ~= "" then
           Point(r.sub, 0, h+1)
           r.sub:SetText(sub)
-          h = h + Height(r.sub,13) + 3
+          h = h + Height(r.sub,12) + 1
         end
         for w, dot in pairs(r.dots) do dot:SetShown(l.who and l.who[w] or false) end
-        h = math.max(31,h+6)
+        h = math.max(23,h+5)
         r:SetHeight(h)
         top = top+h
       end
@@ -520,7 +507,7 @@ function D.NewGuide(api)
       f.pagesText:SetText(f.page .. " / " .. f.pages)
       f.prev:SetShown(f.page > 1)
       f.more:SetShown(f.page < f.pages)
-      top = top+27
+      top = top+21
     end
     return top
   end
@@ -528,28 +515,28 @@ function D.NewGuide(api)
   local function RenderCard(v, focus)
     local place, task, note, way = CurrentAction(v, focus)
     f.place:SetText(place)
-    f.place:SetWidth(way and BODY-115 or BODY-26)
+    f.place:SetWidth(way and BODY-116 or BODY-42)
     f.coords:SetText(way and string.format("%.1f, %.1f",way[2],way[3]) or "")
-    local h = 16 + Height(f.place,15)
-    Point(f.quest,13,h)
+    local h = 11 + Height(f.place,12)
+    Point(f.quest,PAD,h)
     f.quest:SetText(task)
-    h = h + Height(f.quest,18)
+    h = h + Height(f.quest,14)
     f.task:SetShown(note ~= "")
     if note ~= "" then
-      Point(f.task,13,h+5)
+      Point(f.task,PAD,h+3)
       f.task:SetText(note)
-      h = h + Height(f.task,15) + 5
+      h = h + Height(f.task,12) + 3
     end
     -- How to get here, until you do.
     local go = v.far and not v.finished and focus and focus.kind ~= "missing" and v.travel or ""
     f.way:SetShown(go ~= "")
     if go ~= "" then
-      Point(f.way,13,h+5)
+      Point(f.way,PAD,h+3)
       f.way:SetText(go)
-      h = h + Height(f.way,15) + 5
+      h = h + Height(f.way,12) + 3
     end
-    f.card:SetHeight(h+12)
-    return 45+h+12
+    f.card:SetHeight(h+3)
+    return h+3
   end
 
   local function RenderBrief(v, focus, y)
@@ -564,21 +551,23 @@ function D.NewGuide(api)
         local name = (w == "p" and "|cffff9dc2" or "|cffb1d980") .. Member(v,w) .. "|r"
         row.text:SetText(name .. "   " .. status)
         Color(row.text, color == GOLD and INK or color)
-        Point(row, w == v.me and PAD or PAD+BODY/2+4, y+11)
-        row:SetHeight(Height(row.text,17)+1)
+        Point(row, w == v.me and PAD or PAD+BODY/2+4, y+3)
+        row:SetHeight(Height(row.text,14))
         height = math.max(height,row:GetHeight())
       end
     end
-    return y + (height > 0 and height+11 or 0)
+    return y + (height > 0 and height+3 or 0)
   end
 
   local function Fit(height)
     f:SetHeight(height)
     local screen = UIParent:GetHeight()
-    if screen and screen > 0 then f:SetScale(math.min(1,(screen-18)/height)) end
+    local size = api.size()
+    if screen and screen > 0 then size = math.min(size,(screen-18)/height) end
+    f:SetScale(size)
   end
 
-  local controls = { f.sync, f.over, f.heading, track, f.fill, f.back, f.forward, f.resume, f.mode, f.view }
+  local controls = { f.over, f.heading, track, f.fill, f.back, f.forward, f.resume, f.mode, f.view }
   function f:Render(v)
     local stop = STOPS[v.n]
     if self.currentStop ~= v.n or self.level ~= v.level then
@@ -587,8 +576,7 @@ function D.NewGuide(api)
     end
     self.currentStop, self.level, self.wayKey = v.n, v.level, v.key
     self.travel, self.both = v.travel, v.both
-    self.details.chevron:SetRotation(self.expanded and math.pi/2 or -math.pi/2)
-    Color(self.details.label, self.expanded and GOLD or INK)
+    self.details.icon:SetRotation(self.expanded and math.pi/2 or -math.pi/2)
     self.sync.label:SetText(v.sync)
     local c = v.sync == "Synced" and MINT or v.sync == "Mismatch" and WARN or SOFT
     self.sync.dot:SetVertexColor(c[1], c[2], c[3], 1)
@@ -619,6 +607,7 @@ function D.NewGuide(api)
     for _, control in ipairs(controls) do control:SetShown(self.expanded) end
     local showList = self.expanded and not v.finished
     self.body:SetShown(showList)
+    self.sync:SetShown(showList)
     self.steps:SetShown(showList)
     self.checks:SetShown(showList and #checks > 0)
     if not self.expanded then
@@ -626,7 +615,7 @@ function D.NewGuide(api)
       self.hint:Hide()
       self.pager:Hide()
       for _, row in ipairs(self.rows) do row:Hide() end
-      return Fit(y+14)
+      return Fit(y+6)
     end
 
     self.mode.label:SetText(v.level and "Leveling" or "Full route")
@@ -636,16 +625,17 @@ function D.NewGuide(api)
     local dungeon = not isRun and focus and Dungeon(focus.id)
     self.over:SetText(string.format("Stop %02d",v.n) .. (manual and "  /  Selected" or ""))
     self.title:SetText(dungeon and "For " .. dungeon or "Choose a dungeon")
-    Point(self.over,PAD,y+12)
-    Point(self.heading,PAD,y+6)
-    local header = math.max(Height(self.title,16),Height(self.over,15))+11
+    Point(self.over,PAD,y+6)
+    Point(self.heading,PAD,y+2)
+    local header = math.max(Height(self.title,12),Height(self.over,11))+7
     self.heading:SetHeight(header)
-    y = y+header+13
+    y = y+header+7
     local hint = ""
     if showList then
       Point(self.body, PAD, y)
       Point(self.party,0,0)
-      local py = 19
+      Point(self.sync,PAD,y-3)
+      local py = 15
       for _, w in ipairs({"p","h"}) do
         local r = self.members[w]
         local show = v.both or w == v.me
@@ -658,13 +648,13 @@ function D.NewGuide(api)
           local info = v.state[w] and v.state[w].info
           r.space:SetText(info and info.cap and (info.used .. " / " .. info.cap) or "--")
           Color(r.space,info and info.cap and info.used >= info.cap and WARN or INK)
-          py = py+23
+          py = py+18
         end
       end
       self.party:SetHeight(py)
-      local h = py+3
+      local h = py+1
       Point(self.rule,0,h)
-      Point(self.note,0,h+8)
+      Point(self.note,0,h+5)
       local note,color = Note(v,focus)
       if v.sync == "Mismatch" then
         note = "Use the same Duo Route version on both characters. " .. note
@@ -672,19 +662,19 @@ function D.NewGuide(api)
       end
       self.note:SetText(note)
       Color(self.note,color)
-      h = h+Height(self.note,14)+18
+      h = h+(note ~= "" and Height(self.note,12)+5 or 0)+6
       self.body:SetHeight(h)
       y = y+h
-      self.steps:SetWidth(#checks == 0 and BODY or (BODY-8)/2)
+      self.steps:SetWidth(#checks == 0 and BODY or (BODY-6)/2)
       Point(self.steps,PAD,y)
-      Point(self.checks,PAD+(BODY+8)/2,y)
+      Point(self.checks,PAD+(BODY+6)/2,y)
       self.steps.label:SetText("Next steps")
       self.checks.label:SetText((isRun and "Dungeon checks" or "Pickups") .. " (" .. #checks .. ")")
       for name,b in pairs({steps=self.steps,checks=self.checks}) do
         b.active:SetShown(self.tab == name)
         Color(b.label, self.tab == name and GOLD or INK)
       end
-      y = y+40
+      y = y+27
       if self.tab == "steps" then
         hint = stop[5]
       elseif self.tab == "dungeons" then
@@ -702,11 +692,11 @@ function D.NewGuide(api)
     self:EnableMouseWheel(self.pages > 1)
     self.hint:SetShown(hint ~= "")
     if hint ~= "" then
-      Point(self.hint,PAD,y+4)
+      Point(self.hint,PAD,y+3)
       self.hint:SetText(hint)
-      y = y + Height(self.hint,14)+10
+      y = y + Height(self.hint,12)+6
     end
-    Fit(y+47)
+    Fit(y+33)
   end
   return f
 end
