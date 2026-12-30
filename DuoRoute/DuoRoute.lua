@@ -619,7 +619,8 @@ local function Tip(f, title, body)
   f:SetScript("OnEnter", function(self)
     if self.icon then self.icon:SetAlpha(1) end
     if self.glow then self.glow:Show() end
-    local head = type(title) == "function" and title(self) or title
+    local head = title
+    if type(head) == "function" then head = head(self) end
     if not head then return end
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:SetText(head, 1, 1, 1)
@@ -685,7 +686,7 @@ local function Lines()
         end
         if #who > 0 then
           if first then out[#out + 1] = { head = TITLES[kind] } first = false end
-          local line = { text = it[1], who = who, tip = table.concat(who, " and "),
+          local line = { text = it[1], who = who, tip = table.concat(who, " and "), npc = act[3],
             id = act[2], kind = kind, verb = TITLES[kind] }
           if kind == "m" then
             line.text, line.sub = "Mallet of Zul'Farrak", "For Gahz'rilla. One covers both of you"
@@ -750,14 +751,15 @@ local function Draw()
   if not win then return end
   upNext = NextStop(db.stop)
   win:SetShown(not db.hide)
-  if db.hide then return end
+  if db.hide then win.expanded = false return end
   local route, left = Route(), 0
   for _, i in ipairs(route) do if StopStatus(i) then left = left + 1 end end
   local finished = not upNext and not db.hold
   local lines, key = Lines()
   win:Render({
     n = db.stop, route = route, left = left, finished = finished, lines = lines,
-    key = key, travel = Travel(db.stop), level = Leveling(), folded = db.fold,
+    key = key, travel = Travel(db.stop), level = Leveling(),
+    partner = peer and peer:match("^[^-]+"),
     me = me, both = db.view ~= "me", state = state, sync = SyncNote(),
     tracking = Tracked,
   })
@@ -1054,7 +1056,6 @@ local function Build()
       Draw()
       print("Duo Route is hidden. Type /duoroute to bring it back.")
     end,
-    fold = function() db.fold = not db.fold or nil Draw() end,
     mode = function() SetMode(not Leveling(), time()) end,
     view = function()
       db.view = db.view ~= "me" and "me" or "both"
