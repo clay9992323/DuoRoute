@@ -164,6 +164,24 @@ click(w.close)
 assert(not w.shown)
 SlashCmdList.DUOROUTE("")
 assert(w.shown)
+-- The partner's name can arrive as Name-Realm. Group changes must not drop them.
+function Ambiguate(name) return (name:gsub("%-.*", "")) end
+function UnitInParty(name) return name == "Partner" end
+fire("GROUP_ROSTER_UPDATE")
+run(.3)
+assert(w.sync.label.value == "Synced")
+inGroup = false
+fire("GROUP_ROSTER_UPDATE")
+run(.3)
+assert(w.sync.label.value == "Waiting")
+inGroup = true
+local none = {}
+for i=1,#D.ITEMS do none[i] = 0 end
+message("S3;h;57;0;" .. table.concat(none), "Partner-Realm")
+assert(w.sync.label.value == "Synced")
+fire("GROUP_ROSTER_UPDATE")
+run(.3)
+assert(w.sync.label.value == "Synced")
 inGroup = false
 fire("GROUP_ROSTER_UPDATE")
 run(.3)

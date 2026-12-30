@@ -1249,7 +1249,8 @@ events:SetScript("OnEvent", function(_, event, a, b, channel, sender)
       Receive(b, sender)
     end
   elseif event == "GROUP_ROSTER_UPDATE" then
-    if not IsInGroup() or (peer and UnitInParty and not UnitInParty(peer)) then
+    -- Messages name the sender as Name-Realm. Party checks want the short name.
+    if not IsInGroup() or (peer and UnitInParty and not UnitInParty(Ambiguate and Ambiguate(peer, "none") or peer)) then
       peer, state[other], db.mismatch = nil, nil, nil
     end
     lastSent, lastDetails = nil, nil
